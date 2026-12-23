@@ -1,0 +1,23 @@
+# 测试用：不配置任何密钥时所有模型都不可用
+models:
+  - name: m-chat
+    provider: test
+    base_url: https://chat.test/v1
+    api_key_env: TEST_CHAT_KEY
+    model: m-chat
+    tags: [chat, classification]
+    priority: 1
+    max_tokens: 1000
+  - name: m-reason
+    provider: test
+    base_url: https://reason.test/v1
+    api_key_env: TEST_REASON_KEY
+    model: m-reason
+    tags: [chat, reasoning]
+    priority: 2
+    max_tokens: 1000
+
+tasks:
+  chat: chat
+  classification: classification
+  reasoning: reasoning

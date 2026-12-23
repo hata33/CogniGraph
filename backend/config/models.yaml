@@ -1,0 +1,58 @@
+# 模型注册表：LLM Gateway 的路由与降级依据。
+#
+# name          平台内唯一标识，前端和代码用它指定模型
+# provider      供应商，仅用于日志和分组
+# base_url      OpenAI 兼容接口地址
+# api_key_env   从哪个环境变量读取密钥；未配置则该模型不参与路由
+# tags          任务标签，router 按任务标签挑选候选
+# priority      越小越优先（同任务下）
+# max_tokens    该模型单次最大输出
+
+defaults:
+  timeout_seconds: 60
+
+models:
+  - name: deepseek-chat
+    provider: deepseek
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    model: deepseek-chat
+    tags: [chat, reasoning, extraction, long-context]
+    priority: 1
+    max_tokens: 8192
+
+  - name: qwen-plus
+    provider: dashscope
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+    model: qwen-plus
+    tags: [chat, extraction, long-context]
+    priority: 2
+    max_tokens: 8192
+
+  - name: qwen-turbo
+    provider: dashscope
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+    model: qwen-turbo
+    tags: [chat, classification, rewrite]
+    priority: 1
+    max_tokens: 8192
+
+  - name: deepseek-reasoner
+    provider: deepseek
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    model: deepseek-reasoner
+    tags: [reasoning, planning]
+    priority: 1
+    max_tokens: 8192
+
+# 任务 → 标签。未列出的任务按 chat 处理。
+tasks:
+  chat: chat
+  classification: classification
+  rewrite: rewrite
+  extraction: extraction
+  reasoning: reasoning
+  planning: planning
