@@ -58,6 +58,15 @@ Agent Runtime（Planning · MCP · Skills · Memory · Multi-Agent）
 | 推理与决策中心 Reasoning Engine | 规则匹配、约束推理、风险传导分析、推理路径 |
 | AI 评测与可观测中心 Evaluation Center | Ragas 指标、Agent 任务评测、Langfuse 全链路追踪 |
 
+## 代码结构
+
+```
+backend/    FastAPI · app/llm（Gateway、路由、模型注册表）· app/documents（解析、切分、分类打标）· Alembic 迁移 · 测试
+frontend/   React 19 + TypeScript + Ant Design · 总览 / 知识资产中心 / LLM Gateway
+deploy/     Docker Compose、Nginx、Dockerfile
+docs/       定位、PRD、架构、路线图、决策记录、模块设计
+```
+
 ## 文档
 
 | 文档 | 内容 |
@@ -76,10 +85,36 @@ Agent Runtime（Planning · MCP · Skills · Memory · Multi-Agent）
 
 文档先行，代码在 `develop` 及 `feature/*` 分支开发，稳定后合并到 `main`。详见 [docs/07-development.md](docs/07-development.md)。
 
+## 本地开发
+
+前置：Python 3.11+、[uv](https://docs.astral.sh/uv/)、Node 20+、pnpm。没有 Docker 也能跑，数据库默认 SQLite。
+
+```bash
+cp .env.example backend/.env      # 填入 DEEPSEEK_API_KEY / DASHSCOPE_API_KEY（可不填）
+cd backend
+uv sync
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload --port 8000
+
+# 另一个终端
+cd frontend && pnpm install && pnpm dev   # http://localhost:5173
+```
+
+没有模型密钥时：文档可解析、切分；分类打标与模型调用不可用（接口返回 503）。
+
+有 Docker 时：`docker compose -f deploy/compose.yaml up --build`，访问 http://localhost:8080。
+
+## 验证
+
+```bash
+cd backend && uv run pytest && uv run ruff check app tests
+cd frontend && pnpm build && pnpm lint
+```
+
 ## 状态
 
 - [x] 项目立项与文档（2026-12-23）
-- [ ] 阶段 1：架构与 AI 基础设施
+- [x] 阶段 1：架构与 AI 基础设施——后端骨架、LLM Gateway、文档入库、前端骨架（待合并 main）
 - [ ] 阶段 2：Ontology Studio
 - [ ] 阶段 3：RAG Engine
 - [ ] 阶段 4：Agent Studio

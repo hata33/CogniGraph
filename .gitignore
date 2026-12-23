@@ -33,5 +33,5 @@ data/*.local/
 logs/
 *.log
 .tmp/
-data/uploads/
-data/*.db
+**/data/uploads/
+**/data/*.db

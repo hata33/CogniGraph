@@ -1,0 +1,49 @@
+# 模块设计 01 · 数据库
+
+> 阶段 1 已落地的表 + 后续各阶段的表规划。完整 Schema 划分见 [../09-prd.md](../09-prd.md) 第四节。
+
+## 1. 已实现（迁移 `27ad0edc68e5`）
+
+| 表 | 用途 | 关键字段 |
+| --- | --- | --- |
+| `documents` | 入库的原始文档 | filename、file_type、status、text（解析后全文）、category、tags、error |
+| `document_chunks` | 切分结果 | document_id、seq、content、page_start、page_end |
+| `llm_request_logs` | 每次 Gateway 调用 | task、requested_model、served_model、status、token 用量、latency_ms、attempt_trace |
+
+文档状态机：`uploaded → parsed → chunked → indexed`，任一步失败进入 `failed` 并记录 `error`。
+
+- `indexed` 表示已完成 LLM 分类打标；没有模型密钥时停在 `chunked`，不阻断流程。
+- `page_start / page_end` 用于引用定位到原文；纯文本、DOCX 没有页码，为 NULL。
+- `attempt_trace` 是 JSON 数组，记录降级过程中每个失败模型的错误与耗时。
+
+## 2. 存储分工
+
+| 存储 | 职责 |
+| --- | --- |
+| PostgreSQL | 权威来源：业务数据、本体元数据、任务、规则、评测结果 |
+| pgvector | 文档 Chunk 的向量检索 |
+| PostgreSQL tsvector | BM25 全文检索 |
+| Neo4j | 知识实体与关系的图查询投影，通过 Outbox 从 PostgreSQL 同步 |
+| Redis | 缓存、会话、任务状态（阶段 4 引入 Worker 时） |
+
+本地开发默认 SQLite，见 [ADR-003](../06-decisions.md)。
+
+## 3. 后续规划
+
+| 阶段 | Schema | 表 |
+| --- | --- | --- |
+| 2 | ontology | ontology、ontology_version、concept、attribute、relation、constraint、rule、semantic_term、ontology_instance |
+| 2 | graph | evidence（source_document_id、page_number、chunk_id、source_text、extraction_method、confidence、reviewed_status） |
+| 3 | rag | retrieval_profile、retrieval_log；`document_chunks` 增加 embedding 列 |
+| 3 | graph | entity_mapping、graph_sync_task（Outbox） |
+| 4 | agent | agent、agent_version、tool、skill、workflow、agent_run、agent_event、memory |
+| 5 | evaluation | dataset、dataset_item、experiment、evaluation_result |
+| — | iam | user、role、permission |
+
+## 4. 设计原则
+
+1. **模型版本不可变**：已发布的本体版本只能新增版本修改。
+2. **证据必须可追溯**：每个自动抽取的概念、关系、规则都关联 Evidence。
+3. **图谱靠同步机制保持一致**：PostgreSQL 为准，Neo4j 用 Outbox 投影；幂等消费、失败重试、死信、重建索引。
+4. **审计字段统一**：created_at、updated_at、created_by、updated_by、version、status。
+5. **LangGraph Checkpoint 用官方 Checkpointer**：业务表只存关联 ID 与必要运行状态。
