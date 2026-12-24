@@ -17,8 +17,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --frozen
-      - run: uv run ruff check app tests
-      - run: uv run ruff format --check app tests
+      - run: uv run ruff check app tests migrations
+      - run: uv run ruff format --check app tests migrations
       - run: uv run pytest
 
   frontend:

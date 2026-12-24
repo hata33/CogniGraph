@@ -61,8 +61,8 @@ Agent Runtime（Planning · MCP · Skills · Memory · Multi-Agent）
 ## 代码结构
 
 ```
-backend/    FastAPI · app/llm（Gateway、路由、模型注册表）· app/documents（解析、切分、分类打标）· Alembic 迁移 · 测试
-frontend/   React 19 + TypeScript + Ant Design · 总览 / 知识资产中心 / LLM Gateway
+backend/    FastAPI · app/llm（Gateway、路由、模型注册表）· app/documents（解析、切分、分类打标）· app/ontology（元模型、校验器、规则引擎）· Alembic 迁移 · 测试
+frontend/   React 19 + TypeScript + Ant Design · 总览 / 知识资产中心 / LLM Gateway（Ontology Studio 页面待开发）
 deploy/     Docker Compose、Nginx、Dockerfile
 docs/       定位、PRD、架构、路线图、决策记录、模块设计
 ```
@@ -80,6 +80,8 @@ docs/       定位、PRD、架构、路线图、决策记录、模块设计
 | [docs/05-tech-radar.md](docs/05-tech-radar.md) | 技术热点评估与参考项目 |
 | [docs/06-decisions.md](docs/06-decisions.md) | 待确认事项、默认假设、架构决策记录 |
 | [docs/07-development.md](docs/07-development.md) | 分支模型、提交规范、协作流程 |
+| [docs/modules/01-database.md](docs/modules/01-database.md) | 数据库：阶段 1～2 已落地表、存储分工、后续规划 |
+| [docs/modules/02-ontology.md](docs/modules/02-ontology.md) | Ontology Studio：元模型、校验器、规则引擎、Capability DSL、API |
 
 ## 开发模式
 
@@ -115,7 +117,9 @@ cd frontend && pnpm build && pnpm lint
 
 - [x] 项目立项与文档（2026-12-23）
 - [x] 阶段 1：架构与 AI 基础设施——后端骨架、LLM Gateway、文档入库、前端骨架（待合并 main）
-- [ ] 阶段 2：Ontology Studio
+- [x] 阶段 2 后端：本体元模型、版本状态机、结构/实例校验、规则引擎、Capability 结构校验、证据审核（2026-12-24，待合并 main）
+- [ ] 阶段 2 前端：Ontology Studio 页面（概念树、关系编辑器、规则/能力编辑、审核）
+- [ ] 阶段 2 AI 抽取：文档 → 候选概念/关系/规则 + Evidence（W4）
 - [ ] 阶段 3：RAG Engine
 - [ ] 阶段 4：Agent Studio
 - [ ] 阶段 5：Reasoning & Evaluation

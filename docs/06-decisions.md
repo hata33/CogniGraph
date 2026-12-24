@@ -86,18 +86,19 @@ Q1（目标岗位）已由用户明确为高级 AI 应用 / Agent 工程师。Q2
 - **理由**：阶段 1 没有 Celery / Redis；同步流程便于测试
 - **影响**：大文件或慢模型会阻塞请求；引入 Worker 后改为异步 Pipeline
 
-### ADR-005 · 模板
+### ADR-005 · 本体元模型：事实 / 关系 / 规则三类知识分表，Capability 作为一等对象
 
-- **状态**：提议 / 已采纳 / 已废弃
-- **背景**：面临什么问题
-- **选项**：考虑过哪些方案
-- **决定**：选了什么
-- **理由**：为什么
-- **影响**：带来的约束和后续工作
+- **状态**：已采纳（阶段 2）
+- **背景**：定位修订（08-positioning）后，本体不再只是"给 LLM 补词汇"，而要成为 Agent 可用、可校验、可执行的语义契约。传统本体（RDFS/OWL）只有 Class / Property / Individual，表达不了"业务传导假设"和"可执行能力"
+- **选项**：直接用 OWL + rdflib + pySHACL；只做实体关系图谱；自建关系型元模型
+- **决定**：自建元模型（`app/ontology/models.py`）。`InstanceRelation.kind` 区分 observed / hypothesis / derived；`Relation.kind=causal_hypothesis` 必须带 confidence；`Capability` 表用步骤 DSL 编排 `builtin.* / tool.* / capability.* / llm.*`
+- **理由**：三类知识的可信度与验证方式不同（事实看数据源，关系看文档证据，规则看版本与适用范围），混在一起无法回答"这个结论依据是什么"。OWL 链路对个人项目太重，且面试价值在于讲清 SHACL 的 NodeShape 思路而非堆依赖
+- **影响**：不引入 pySHACL / rdflib；校验器自写（`validator.py`），只覆盖 required / datatype / range / cardinality / integrity 五类。Capability 在阶段 2 只做结构校验，执行器在阶段 4 作为 Skill 实现。Neo4j 仍只是关系投影，事实与规则留在 PostgreSQL
 
-- **状态**：提议 / 已采纳 / 已废弃
-- **背景**：面临什么问题
-- **选项**：考虑过哪些方案
-- **决定**：选了什么
-- **理由**：为什么
-- **影响**：带来的约束和后续工作
+### ADR-006 · 规则引擎为纯函数，数据缺失不触发
+
+- **状态**：已采纳（阶段 2）
+- **背景**：风险判断必须可复现、可审计；LLM 推理"资产负债率是否超标"不可靠也不可解释
+- **决定**：`rules.py` 零依赖（只引 `constants.py`），条件树 `{attr, op, value}` / `{all|any|not}` 递归评估。事实缺失时条件为 `False`，并通过 `missing_attrs()` 显式报告
+- **理由**：规则命中要能回答"当时按哪版规则、哪些数据判的"。数据缺失 ≠ 未触发，必须让下游能区分
+- **影响**：规则绑定 `version_id`，published 版本只读；`then` 是声明式结果（level / action / message），真正执行（创建预警等）由 Agent 层决定

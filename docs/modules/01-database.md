@@ -2,7 +2,9 @@
 
 > 阶段 1 已落地的表 + 后续各阶段的表规划。完整 Schema 划分见 [../09-prd.md](../09-prd.md) 第四节。
 
-## 1. 已实现（迁移 `27ad0edc68e5`）
+## 1. 已实现
+
+### 阶段 1（迁移 `27ad0edc68e5`）
 
 | 表 | 用途 | 关键字段 |
 | --- | --- | --- |
@@ -15,6 +17,27 @@
 - `indexed` 表示已完成 LLM 分类打标；没有模型密钥时停在 `chunked`，不阻断流程。
 - `page_start / page_end` 用于引用定位到原文；纯文本、DOCX 没有页码，为 NULL。
 - `attempt_trace` 是 JSON 数组，记录降级过程中每个失败模型的错误与耗时。
+
+### 阶段 2（迁移 `8f2c4a1b7d3e`）
+
+设计详见 [02-ontology.md](02-ontology.md)。
+
+| 表 | 用途 | 关键字段 |
+| --- | --- | --- |
+| `ontologies` | 一个领域本体 | name、slug、domain（领域插件标识） |
+| `ontology_versions` | 本体版本，draft 可改 / published 只读 | version_label、status、parent_version_id、published_at |
+| `evidence` | 证据：候选对象的原文出处 | document_id、chunk_id、page_number、source_text、extraction_method、confidence、review_status |
+| `concepts` | 概念（类） | slug、kind、parent_id（继承） |
+| `attributes` | 属性，带口径 | concept_id、datatype、unit、required、enum_values、min/max |
+| `semantic_terms` | 术语 / 别名 / 口径说明 | concept_id、term、kind、scope_note |
+| `relations` | 关系类型 | kind（含 `causal_hypothesis`）、domain_id、range_id、min/max_cardinality、confidence |
+| `constraints` | 实例约束（SHACL 思路） | type（required / datatype / range / cardinality / integrity）、concept_id、spec(JSON) |
+| `rules` | 业务规则，确定性条件树 | code、when(JSON)、then(JSON)、scope(JSON)、priority |
+| `capabilities` | 可执行知识：步骤 DSL | inputs、outputs、steps、depends_on_rules、depends_on_concepts |
+| `ontology_instances` | 实例（事实） | concept_id、external_id、attributes(JSON)、valid_from/to |
+| `instance_relations` | 实例间关系 | relation_id、source_id、target_id、kind（observed / hypothesis / derived）、confidence |
+
+版本状态机：`draft → published → archived`。所有元素的唯一约束都在 `version_id` 内。
 
 ## 2. 存储分工
 
@@ -32,8 +55,6 @@
 
 | 阶段 | Schema | 表 |
 | --- | --- | --- |
-| 2 | ontology | ontology、ontology_version、concept、attribute、relation、constraint、rule、semantic_term、ontology_instance |
-| 2 | graph | evidence（source_document_id、page_number、chunk_id、source_text、extraction_method、confidence、reviewed_status） |
 | 3 | rag | retrieval_profile、retrieval_log；`document_chunks` 增加 embedding 列 |
 | 3 | graph | entity_mapping、graph_sync_task（Outbox） |
 | 4 | agent | agent、agent_version、tool、skill、workflow、agent_run、agent_event、memory |
