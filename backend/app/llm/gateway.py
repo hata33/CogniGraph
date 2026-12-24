@@ -19,9 +19,16 @@ from app.models import LLMRequestLog
 
 Message = dict[str, str]
 
+# OpenAI 兼容的 tool_calls，规范化为 {"id", "name", "arguments": dict}
+ToolCall = dict[str, Any]
+
 
 class LLMError(RuntimeError):
     pass
+
+
+class MalformedToolCall(LLMError):
+    """模型返回的 tool_calls 不合法（arguments 不是 JSON、缺 name 等）。"""
 
 
 @dataclass
@@ -33,6 +40,8 @@ class ChatResult:
     completion_tokens: int
     latency_ms: int
     attempts: list[dict[str, Any]] = field(default_factory=list)
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    finish_reason: str | None = None
 
     def json(self) -> Any:
         """模型被要求输出 JSON 时使用；容忍 ```json 围栏。"""
@@ -81,6 +90,8 @@ class LLMGateway:
         temperature: float = 0.2,
         max_tokens: int | None = None,
         json_mode: bool = False,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
         db: Session | None = None,
     ) -> ChatResult:
         try:
@@ -97,7 +108,9 @@ class LLMGateway:
         for spec in chain:
             t0 = time.perf_counter()
             try:
-                content, usage = self._call(spec, messages, temperature, max_tokens, json_mode)
+                content, usage, tool_calls, finish_reason = self._call(
+                    spec, messages, temperature, max_tokens, json_mode, tools, tool_choice
+                )
             except (httpx.HTTPError, LLMError) as e:
                 last_error = str(e)
                 attempts.append(
@@ -118,6 +131,8 @@ class LLMGateway:
                 completion_tokens=usage.get("completion_tokens", 0),
                 latency_ms=int((time.perf_counter() - started) * 1000),
                 attempts=attempts,
+                tool_calls=tool_calls,
+                finish_reason=finish_reason,
             )
             self._log(db, task, model, spec.name, "success", result, attempts, None)
             return result
@@ -126,7 +141,7 @@ class LLMGateway:
         self._log(db, task, model, None, "failed", None, attempts, last_error, latency)
         raise LLMError(f"all models failed: {last_error}")
 
-    def _call(self, spec, messages, temperature, max_tokens, json_mode):
+    def _call(self, spec, messages, temperature, max_tokens, json_mode, tools=None, tool_choice=None):
         payload: dict[str, Any] = {
             "model": spec.model,
             "messages": messages,
@@ -135,6 +150,9 @@ class LLMGateway:
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if tools:
+            payload["tools"] = [{"type": "function", "function": t} for t in tools]
+            payload["tool_choice"] = tool_choice or "auto"
 
         resp = self._http().post(
             f"{spec.base_url}/chat/completions",
@@ -146,10 +164,30 @@ class LLMGateway:
             raise LLMError(f"{spec.name} HTTP {resp.status_code}: {resp.text[:300]}")
         data = resp.json()
         try:
-            content = data["choices"][0]["message"]["content"] or ""
+            choice = data["choices"][0]
+            message = choice["message"]
+            content = message.get("content") or ""
         except (KeyError, IndexError, TypeError) as e:
             raise LLMError(f"{spec.name} malformed response: {str(data)[:300]}") from e
-        return content, data.get("usage") or {}
+        tool_calls = self._parse_tool_calls(message.get("tool_calls") or [])
+        return content, data.get("usage") or {}, tool_calls, choice.get("finish_reason")
+
+    @staticmethod
+    def _parse_tool_calls(raw: list[dict[str, Any]]) -> list[ToolCall]:
+        """规范化为 {"id", "name", "arguments"(dict)}。arguments 不是合法 JSON 时抛 MalformedToolCall，走降级链。"""
+        out: list[ToolCall] = []
+        for i, tc in enumerate(raw):
+            fn = tc.get("function") or {}
+            name = fn.get("name")
+            args_raw = fn.get("arguments", "{}")
+            if not name:
+                raise MalformedToolCall(f"tool_call[{i}] missing function.name")
+            try:
+                args = json.loads(args_raw) if isinstance(args_raw, str) else dict(args_raw)
+            except (TypeError, ValueError) as e:
+                raise MalformedToolCall(f"tool_call[{i}] arguments is not valid JSON: {str(args_raw)[:120]!r}") from e
+            out.append({"id": tc.get("id") or f"call_{i}", "name": name, "arguments": args})
+        return out
 
     def _log(self, db, task, requested, served, status, result, attempts, error, latency=None):
         if db is None:

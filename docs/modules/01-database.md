@@ -39,6 +39,16 @@
 
 版本状态机：`draft → published → archived`。所有元素的唯一约束都在 `version_id` 内。
 
+### V0.2 Agent Runtime（迁移 `c3a7e9d21f4b`）
+
+设计详见 [03-agent-runtime.md](03-agent-runtime.md)。
+
+| 表 | 用途 | 关键字段 |
+| --- | --- | --- |
+| `agent_runs` | 一次 run 的元信息与最终状态 | run_id、task、status、iteration、final_content、usage(JSON)、config(JSON) |
+| `agent_checkpoints` | 每轮结束时的完整状态快照，不覆盖 | run_id+iteration 联合主键、state(JSON)、reason |
+| `agent_events` | Runtime 发出的全部事件，Observability 原始数据 | run_id、seq、type、iteration、parent、data(JSON)、duration_ms |
+
 ## 2. 存储分工
 
 | 存储 | 职责 |
@@ -57,7 +67,7 @@
 | --- | --- | --- |
 | 3 | rag | retrieval_profile、retrieval_log；`document_chunks` 增加 embedding 列 |
 | 3 | graph | entity_mapping、graph_sync_task（Outbox） |
-| 4 | agent | agent、agent_version、tool、skill、workflow、agent_run、agent_event、memory |
+| 4+ | agent | agent（配置）、agent_version、tool（注册表持久化）、skill、memory；V0.5 起 |
 | 5 | evaluation | dataset、dataset_item、experiment、evaluation_result |
 | — | iam | user、role、permission |
 

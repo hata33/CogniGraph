@@ -1,5 +1,7 @@
 # 06 · 待确认事项与架构决策记录
 
+> 2026-12-24：平台定位调整为「知识增强型智能体工程与评估平台」，见 [10-platform-vision.md](10-platform-vision.md)。下表「定位（修订）」及之前的定位条目为历史记录。
+
 ## 一、待确认事项
 
 以下三项会影响架构深度、工作量和选型。**尚未最终确定**，当前按「默认假设」推进，确认后更新本文件。
@@ -49,12 +51,20 @@
 | 核心创新 | 可执行业务知识（Executable Knowledge）：规则、流程、Capability 成为可执行资产 | 2026-12-23 |
 | 第一个业务领域 | 投资企业经营分析与风险管理，以领域插件形式实现，不写死在底层 | 2026-12-23 |
 | 目标岗位 | 高级 AI 应用 / Agent 工程师 | 2026-12-23 |
+| 平台定位（第三次） | Knowledge-Enhanced Agent Engineering Platform：六大引擎，Agent Runtime 为核心（25%），评估系统独立；六方向冻结 | 2026-12-24 |
+| Agent 实现 | 自研轻量 Runtime 为主，LangGraph 作为对照实现 | 2026-12-24 |
+| 评估实现 | 自研评估核心，Ragas / DeepEval 作为对照；评估系统可独立运行 | 2026-12-24 |
+| 可观测实现 | OpenTelemetry + 自研 Trace Viewer，不直接依赖 Langfuse | 2026-12-24 |
+| 图谱存储 | PostgreSQL 起步，按需引入 Neo4j | 2026-12-24 |
+| V0.1 原型 | ChatGPT 侧纯标准库原型不进入本仓库，正式工程从头实现 | 2026-12-24 |
 
 ### 关于 Q1～Q3
 
 Q1（目标岗位）已由用户明确为高级 AI 应用 / Agent 工程师。Q2（面试层次）相应调整为高级，突出底层原理、系统设计和技术创新。Q3（开发策略）仍按全栈独立完成推进。
 
 ## 三、架构决策记录（ADR）
+
+> ADR-001～004 为阶段 1 决策；ADR-005～006 为 Ontology 后端决策，在 10 定位下继续有效（Ontology Engine 的核心资产）。与 10 冲突的后续决策以 10 为准。
 
 ### ADR-001 · 第一版采用模块化单体，不做微服务
 
@@ -102,3 +112,24 @@ Q1（目标岗位）已由用户明确为高级 AI 应用 / Agent 工程师。Q2
 - **决定**：`rules.py` 零依赖（只引 `constants.py`），条件树 `{attr, op, value}` / `{all|any|not}` 递归评估。事实缺失时条件为 `False`，并通过 `missing_attrs()` 显式报告
 - **理由**：规则命中要能回答"当时按哪版规则、哪些数据判的"。数据缺失 ≠ 未触发，必须让下游能区分
 - **影响**：规则绑定 `version_id`，published 版本只读；`then` 是声明式结果（level / action / message），真正执行（创建预警等）由 Agent 层决定
+
+### ADR-007 · Agent Runtime 的事件是唯一副作用
+
+- **状态**：已采纳（V0.2）
+- **背景**：Observability、Evaluation、前端 SSE 都需要知道 Runtime 内部发生了什么；如果各自埋点，Runtime 会被观测代码污染
+- **决定**：Runtime 不直接写 Trace 表、不推 SSE，只调 `EventSink.on_event(Event)`。`Event` 带 `run_id / seq / iteration / parent`，构成树；`InMemorySink`（测试）、`DBEventSink`（落 `agent_events`）、`CompositeSink`（扇出，单 sink 异常不影响主流程）
+- **影响**：加新观测能力 = 加一个 sink，不改 Runtime。Evaluation System 从 `agent_events` 取轨迹，与 Runtime 零耦合
+
+### ADR-008 · HITL 审批采用"暂停 + Checkpoint + 返回"，不阻塞等待
+
+- **状态**：已采纳（V0.2）
+- **背景**：工具标 `requires_approval=True` 时需要人工确认；HTTP 请求不该挂几分钟等人，进程重启也不能丢状态
+- **决定**：遇到需审批的工具 → 状态置 `waiting_human` → 发 `approval_requested` → 存 Checkpoint → **返回**。`resume(run_id, approved)` 从 Checkpoint 加载后继续循环
+- **影响**：任意实例都能 resume（多实例部署友好）；`pending_approval` 必须在 state 里可序列化；审批结果作为 tool message 喂回模型
+
+### ADR-009 · 工具错误是结果，Guard 硬拦截才终止
+
+- **状态**：已采纳（V0.2）
+- **背景**：Agent 调工具失败是常态（参数错、服务挂）；一失败就终止会让 Agent 很脆弱
+- **决定**：handler 抛异常 → `{"error": "..."}` 作为 tool message 返回模型，让它重试或换路。只有 Guard 的 `fatal=True`（迭代上限、预算耗尽）才结束 run。模型未配置（`NoModelAvailable`）是基础设施错误，直接向上抛，不记为任务失败
+- **影响**：`usage.tool_errors` 单独计数供 Evaluation 分析；软拦截（allowlist）也走同一路径

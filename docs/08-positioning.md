@@ -1,6 +1,8 @@
 # 08 · 产品定位重述：从知识库到企业能力引擎
 
-> 本文是 CogniGraph 的**当前有效定位**。与 [01-vision.md](01-vision.md)、[02-architecture.md](02-architecture.md) 中较早的表述冲突时，以本文为准；后续开发按本文的方向调整。
+> **⚠ 已被 [10-platform-vision.md](10-platform-vision.md) 取代（2026-12-24）。** 平台从「本体驱动的企业能力引擎」调整为「知识增强型智能体工程与评估平台」：Agent Runtime 成为核心，本文的 Ontology / Capability / 规则引擎继续有效，但作为 Context Engine 的知识来源而非平台主角。本文保留为演进记录。
+>
+> 以下为原文。与 01 / 02 冲突时，原先以本文为准；现在一律以 10 为准。
 
 ## 1. 要解决的问题变了
 
