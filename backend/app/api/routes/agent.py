@@ -27,6 +27,9 @@ class RunRequest(BaseModel):
     idempotency: bool = True
     temperature: float = Field(0.2, ge=0, le=2)
     ontology_version_id: int | None = None
+    context_budget: int = Field(12_000, ge=2_000)
+    keep_recent: int = Field(6, ge=0, le=50)
+    tool_tags: set[str] | None = None
 
 
 class ResumeRequest(BaseModel):
@@ -143,6 +146,26 @@ def get_checkpoint(run_id: str, iteration: int, db: Session = Depends(get_db)):
     if not cp:
         raise HTTPException(404, "checkpoint not found")
     return {"iteration": cp.iteration, "status": cp.status, "reason": cp.reason, "state": cp.state}
+
+
+@router.get("/runs/{run_id}/context/{iteration}")
+def get_context(run_id: str, iteration: int, db: Session = Depends(get_db)):
+    """Context Inspector：第 N 轮模型实际看到的上下文组成（工具、分段 token、压缩动作）。"""
+    cp = db.get(AgentCheckpoint, (run_id, iteration))
+    if not cp:
+        # 最后一轮可能还没 checkpoint（等待审批时已存），退而取最新
+        cp = (
+            db.query(AgentCheckpoint)
+            .filter(AgentCheckpoint.run_id == run_id)
+            .order_by(AgentCheckpoint.iteration.desc())
+            .first()
+        )
+    if not cp:
+        raise HTTPException(404, "no checkpoint for run")
+    snapshots = (cp.state or {}).get("context_snapshots", {})
+    if str(iteration) not in snapshots:
+        raise HTTPException(404, f"no context snapshot for iteration {iteration}")
+    return {"run_id": run_id, "iteration": iteration, "context": snapshots[str(iteration)]}
 
 
 def _run_dict(r: AgentRun) -> dict:

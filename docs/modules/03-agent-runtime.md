@@ -147,6 +147,29 @@ resume(run_id, approved, by):
 
 软拦截（fatal=False）让模型有机会修正；硬拦截（fatal=True）直接结束 run。
 
+## 4.5 Context Engine（骨架，V0.2）
+
+Runtime 每次调模型前，`ContextPlanner.assemble(state.messages, registry, selection)` 决定模型看到什么。代码 `app/agent/context.py`。
+
+```plaintext
+messages ──► [system 原样]  ─┐
+             [history 压缩] ─┼──► ContextBundle ──► gateway.chat(bundle.messages, tools=bundle.tools)
+registry ──► [tools 筛选]   ─┘        │
+                                      ├─ summary() → context_assembled 事件
+                                      └─ summary() → state.context_snapshots[iteration]（进 Checkpoint，可回放）
+```
+
+| 能力 | 实现 |
+| --- | --- |
+| Token 估算 | `estimate_tokens`：中文按字、其他 4 字符/token，保守偏高。真实 tokenizer 留给 V0.5 按 model 配置 |
+| 预算分配 | `TokenBudget(total)` 按 15/25/60 分给 system / tools / history；每次调用的预算，与累计 `token_budget` 是两回事 |
+| 工具筛选 | `ToolSelection(strategy)`：`all` / `allowlist` / `tags`；超预算时按 schema 体积从小到大保留 |
+| 历史压缩 | 三级：保留最近 `keep_recent` 条 → 更早的 tool 结果 compact 为一行摘要 → 还超就合并成一条 system 摘要 → 最近段 tool 结果截断 |
+| 配对安全 | 压缩边界永远切在完整轮次（assistant(tool_calls) + 它的全部 tool 结果），否则 API 报错 |
+| 可观测 | `context_assembled` 事件 + `state.context_snapshots`；`GET /api/agent/runs/{id}/context/{n}` 回放 |
+
+**不做**（V0.5）：Evidence Ranking、Memory Retrieval、LLM 压缩（用模型总结历史）、Context Cache。
+
 ## 5. Checkpoint
 
 表 `agent_checkpoints(run_id, iteration, state JSON, created_at)`，联合主键 `(run_id, iteration)`。保留全部历史（便于回放"第 3 轮时 Agent 看到了什么"），不覆盖。

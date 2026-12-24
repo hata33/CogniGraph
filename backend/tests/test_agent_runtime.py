@@ -44,11 +44,13 @@ class FakeGateway:
     def __init__(self, script: list[dict], prompt_tokens: int = 100, completion_tokens: int = 20):
         self.script = list(script)
         self.calls: list[list[dict]] = []
+        self.tools_seen: list[list[dict] | None] = []
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
 
     def chat(self, messages, *, task=None, temperature=None, tools=None, tool_choice=None, db=None, **_):
         self.calls.append(list(messages))
+        self.tools_seen.append(list(tools) if tools else None)
         step = self.script.pop(0)
         return ChatResult(
             content=step.get("content") or "",
@@ -164,6 +166,7 @@ def test_direct_answer_without_tools(registry):
         RUN_STARTED,
         ITERATION_STARTED,
         "llm_called",
+        "context_assembled",
         LLM_RESPONDED,
         RUN_COMPLETED,
         CHECKPOINT_SAVED,

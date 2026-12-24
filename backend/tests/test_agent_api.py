@@ -102,3 +102,26 @@ def test_list_tools(client, db):
 def test_run_without_model_returns_503(client):
     r = client.post("/api/agent/run", json={"task": "hi"})
     assert r.status_code == 503
+
+
+def test_context_inspector_endpoint(client, db, fake_gateway, monkeypatch):
+    """第 N 轮模型看到的上下文可从 checkpoint 回放。"""
+    from app.agent.builtin_tools import calculator
+    from app.agent.tools import ToolRegistry
+
+    reg = ToolRegistry()
+    reg.register(calculator)
+    monkeypatch.setattr(agent_route, "default_registry", lambda db_, version_id=None: reg)
+    fake_gateway([{"tool_calls": [call("c1", "calculator", expression="1+1")]}, {"content": "2"}])
+
+    r = client.post("/api/agent/run", json={"task": "算", "tool_tags": ["math"]})
+    assert r.status_code == 200 and r.json()["status"] == "completed"
+    run_id = r.json()["run_id"]
+
+    c1 = client.get(f"/api/agent/runs/{run_id}/context/1").json()
+    assert c1["context"]["tool_names"] == ["calculator"]
+    assert c1["context"]["message_count"] == 2  # system + user
+    c2 = client.get(f"/api/agent/runs/{run_id}/context/2").json()
+    assert c2["context"]["message_count"] == 4  # + assistant(tool_calls) + tool
+    assert client.get(f"/api/agent/runs/{run_id}/context/99").status_code == 404
+    assert client.get("/api/agent/runs/r_nope/context/1").status_code == 404

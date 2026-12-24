@@ -20,10 +20,12 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.agent.checkpoint import AgentRun, CheckpointStore
+from app.agent.context import ContextPlanner, TokenBudget, ToolSelection
 from app.agent.events import (
     APPROVAL_RECEIVED,
     APPROVAL_REQUESTED,
     CHECKPOINT_SAVED,
+    CONTEXT_ASSEMBLED,
     GUARD_CHECKED,
     ITERATION_STARTED,
     LLM_CALLED,
@@ -67,6 +69,10 @@ class RunConfig:
     idempotency: bool = True
     task: str = "agent"  # Gateway 路由任务名
     temperature: float = 0.2
+    # Context Engine
+    context_budget: int = 12_000  # 每次模型调用的上下文 token 预算（与累计 token_budget 是两回事）
+    keep_recent: int = 6
+    tool_tags: set[str] | None = None  # 只给带这些 tag 的工具；None = 全部
 
 
 @dataclass
@@ -105,6 +111,7 @@ class AgentRuntime:
         sink: EventSink | None = None,
         agent_name: str = "default",
         system_prompt: str | None = DEFAULT_SYSTEM_PROMPT,
+        planner: ContextPlanner | None = None,
     ) -> None:
         self.gateway = gateway
         self.registry = registry
@@ -113,6 +120,7 @@ class AgentRuntime:
         self._sink = sink
         self.agent_name = agent_name
         self.system_prompt = system_prompt
+        self.planner = planner or ContextPlanner()
 
     # ---------- 公共入口 ----------
 
@@ -192,12 +200,22 @@ class AgentRuntime:
                     parent=parent,
                     data={"message_count": len(state.messages), "tools_offered": len(self._tool_names(cfg))},
                 )
+                # Context Engine：决定本轮模型看到什么
+                planner = self._planner_for(cfg)
+                selection = ToolSelection(
+                    strategy="allowlist" if cfg.tool_allowlist else ("tags" if cfg.tool_tags else "all"),
+                    allow=cfg.tool_allowlist,
+                    tags=cfg.tool_tags,
+                )
+                bundle = planner.assemble(state.messages, self.registry, selection)
+                state.context_snapshots[str(state.iteration)] = bundle.summary()
+                em.emit(CONTEXT_ASSEMBLED, iteration=state.iteration, parent=parent, data=bundle.summary())
                 t0 = time.perf_counter()
                 response = self.gateway.chat(
-                    state.messages,
+                    bundle.messages,
                     task=cfg.task,
                     temperature=cfg.temperature,
-                    tools=self.registry.schemas(only=sorted(cfg.tool_allowlist) if cfg.tool_allowlist else None),
+                    tools=bundle.tools,
                     db=db,
                 )
                 latency = int((time.perf_counter() - t0) * 1000)
@@ -411,6 +429,8 @@ class AgentRuntime:
             "max_iterations": cfg.max_iterations,
             "token_budget": cfg.token_budget,
             "tool_allowlist": sorted(cfg.tool_allowlist) if cfg.tool_allowlist else None,
+            "context_budget": cfg.context_budget,
+            "keep_recent": cfg.keep_recent,
         }
         db.commit()
 
@@ -434,6 +454,8 @@ class AgentRuntime:
                     max_iterations=c.get("max_iterations", 10),
                     token_budget=c.get("token_budget", 50_000),
                     tool_allowlist=set(c["tool_allowlist"]) if c.get("tool_allowlist") else None,
+                    context_budget=c.get("context_budget", 12_000),
+                    keep_recent=c.get("keep_recent", 6),
                 )
         return RunConfig()
 
@@ -448,6 +470,10 @@ class AgentRuntime:
     def _tool_names(self, cfg: RunConfig) -> list[str]:
         names = self.registry.names()
         return sorted(cfg.tool_allowlist) if cfg.tool_allowlist else names
+
+    def _planner_for(self, cfg: RunConfig) -> ContextPlanner:
+        """按 run 配置构造 planner。预算来自 cfg；压缩参数用默认。"""
+        return ContextPlanner(budget=TokenBudget(total=cfg.context_budget), keep_recent=cfg.keep_recent)
 
     @staticmethod
     def _jsonable(v: Any) -> Any:

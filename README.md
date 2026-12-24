@@ -91,6 +91,7 @@ cd frontend && pnpm build && pnpm lint
 - [x] 基础设施：后端骨架、LLM Gateway、文档入库、前端骨架（2026-12-23）
 - [x] Ontology Engine 后端：元模型、版本状态机、校验器、规则引擎、Capability、证据审核（2026-12-24）
 - [x] **V0.2 Agent Runtime**：自研 Loop、Tool Registry（schema 自动生成）、State、Guard（4 种）、Checkpoint、HITL 暂停/恢复、事件模型、内置本体工具（2026-12-24，待合并 main）
+- [x] **Context Engine 骨架**：token 估算、预算分配、工具筛选（all/allowlist/tags）、三级历史压缩、`context_assembled` 事件、Inspector 回放端点（2026-12-24）
 - [ ] V0.3 RAG Engine：解析、混合检索、RRF、Reranker、Citation
 - [ ] V0.4 Ontology Engine：自动解析、Agent 语义增强（后端已有）
 - [ ] V0.5 Context Engine、MCP、Skills、Memory

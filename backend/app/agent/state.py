@@ -50,6 +50,8 @@ class AgentState:
     usage: Usage = field(default_factory=Usage)
     # 幂等缓存：IdempotencyGuard 用。key = canonical(tool, args)
     executed: dict[str, Any] = field(default_factory=dict)
+    # Context Engine：每轮模型实际看到的上下文摘要（iteration → summary）。Inspector / 回放用。
+    context_snapshots: dict[str, Any] = field(default_factory=dict)
 
     # ---- 序列化 ----
 
