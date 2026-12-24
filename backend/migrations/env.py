@@ -21,6 +21,7 @@ from app.agent import checkpoint as agent_checkpoint_models  # noqa: E402, F401
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import Base  # noqa: E402
 from app.ontology import models as ontology_models  # noqa: E402, F401
+from app.rag import indexer as rag_models  # noqa: E402, F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", get_settings().database_url)

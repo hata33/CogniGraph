@@ -49,6 +49,16 @@
 | `agent_checkpoints` | 每轮结束时的完整状态快照，不覆盖 | run_id+iteration 联合主键、state(JSON)、reason |
 | `agent_events` | Runtime 发出的全部事件，Observability 原始数据 | run_id、seq、type、iteration、parent、data(JSON)、duration_ms |
 
+### V0.3 RAG Engine（迁移 `b4d8f1a6c2e9`）
+
+设计详见 [04-rag.md](04-rag.md)。
+
+| 表 | 用途 | 关键字段 |
+| --- | --- | --- |
+| `rag_indexes` | 一份持久化检索索引（BM25 + 向量 + chunk 元信息） | name、embedder、bm25(JSON)、vectors(JSON)、meta(JSON)、chunk_count、build_ms |
+
+不改 `documents.status`：其 `indexed` 是阶段 1 的「LLM 分类完成」，RAG 索引状态以 `rag_indexes.meta` 为准。
+
 ## 2. 存储分工
 
 | 存储 | 职责 |
@@ -65,7 +75,7 @@
 
 | 阶段 | Schema | 表 |
 | --- | --- | --- |
-| 3 | rag | retrieval_profile、retrieval_log；`document_chunks` 增加 embedding 列 |
+| 3+ | rag | retrieval_profile（检索策略持久化）、retrieval_log（检索日志，Evaluation 用）；chunk embedding 已存于 `rag_indexes.vectors` |
 | 3 | graph | entity_mapping、graph_sync_task（Outbox） |
 | 4+ | agent | agent（配置）、agent_version、tool（注册表持久化）、skill、memory；V0.5 起 |
 | 5 | evaluation | dataset、dataset_item、experiment、evaluation_result |

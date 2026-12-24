@@ -54,7 +54,8 @@ docs/       10-platform-vision 为最高定位；模块设计在 docs/modules/
 | [docs/07-development.md](docs/07-development.md) | 分支模型、提交规范、协作流程 |
 | [docs/modules/01-database.md](docs/modules/01-database.md) | 数据库：阶段 1～2 已落地表、存储分工、后续规划 |
 | [docs/modules/02-ontology.md](docs/modules/02-ontology.md) | Ontology Studio：元模型、校验器、规则引擎、Capability DSL、API |
-| [docs/modules/03-agent-runtime.md](docs/modules/03-agent-runtime.md) | Agent Runtime：Loop、State、Tool Registry、Checkpoint、Guard、事件模型（V0.2） |
+| [docs/modules/03-agent-runtime.md](docs/modules/03-agent-runtime.md) | Agent Runtime：Loop、State、Tool Registry、Checkpoint、Guard、事件模型、Context Engine（V0.2） |
+| [docs/modules/04-rag.md](docs/modules/04-rag.md) | RAG Engine：分词、BM25、向量、RRF、Retriever、索引器（V0.3） |
 
 ## 开发模式
 
@@ -92,7 +93,8 @@ cd frontend && pnpm build && pnpm lint
 - [x] Ontology Engine 后端：元模型、版本状态机、校验器、规则引擎、Capability、证据审核（2026-12-24）
 - [x] **V0.2 Agent Runtime**：自研 Loop、Tool Registry（schema 自动生成）、State、Guard（4 种）、Checkpoint、HITL 暂停/恢复、事件模型、内置本体工具（2026-12-24，待合并 main）
 - [x] **Context Engine 骨架**：token 估算、预算分配、工具筛选（all/allowlist/tags）、三级历史压缩、`context_assembled` 事件、Inspector 回放端点（2026-12-24）
-- [ ] V0.3 RAG Engine：解析、混合检索、RRF、Reranker、Citation
+- [x] **V0.3 RAG Engine 骨架**：CJK bigram、Okapi BM25（纯 Python）、Hashing / API Embedder、RRF、三模式对照 API、索引持久化、`search_knowledge` Agent 工具（2026-12-24）
+- [ ] V0.3 剩余：语义 chunking、LLM Query Rewrite、BGE Reranker、真 embedding 实测
 - [ ] V0.4 Ontology Engine：自动解析、Agent 语义增强（后端已有）
 - [ ] V0.5 Context Engine、MCP、Skills、Memory
 - [ ] V0.6 Agent Debugger、Trace、Checkpoint 恢复

@@ -207,10 +207,14 @@ def make_ontology_tools(db: Session, version_id: int | None = None) -> list[Tool
 
 
 def default_registry(db: Session | None = None, version_id: int | None = None) -> ToolRegistry:
-    """默认工具集：计算器 + （有 DB 时）本体工具。"""
+    """默认工具集：计算器 + （有 DB 时）本体工具 + 知识检索工具。"""
     reg = ToolRegistry()
     reg.register(calculator)
     if db is not None:
         for t in make_ontology_tools(db, version_id):
+            reg.register(t)
+        from app.rag.service import make_rag_tools
+
+        for t in make_rag_tools(db):
             reg.register(t)
     return reg

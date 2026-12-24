@@ -133,3 +133,18 @@ Q1（目标岗位）已由用户明确为高级 AI 应用 / Agent 工程师。Q2
 - **背景**：Agent 调工具失败是常态（参数错、服务挂）；一失败就终止会让 Agent 很脆弱
 - **决定**：handler 抛异常 → `{"error": "..."}` 作为 tool message 返回模型，让它重试或换路。只有 Guard 的 `fatal=True`（迭代上限、预算耗尽）才结束 run。模型未配置（`NoModelAvailable`）是基础设施错误，直接向上抛，不记为任务失败
 - **影响**：`usage.tool_errors` 单独计数供 Evaluation 分析；软拦截（allowlist）也走同一路径
+
+### ADR-010 · RAG 索引用可序列化内存结构，起步不用 FTS5 / pgvector
+
+- **状态**：已采纳（V0.3）
+- **背景**：SQLite 有 FTS5 但 PG 没有；pgvector 要 Docker。对照实验要求同一 Retriever 在两种 DB 上行为一致
+- **决定**：BM25 与向量都自写为纯 Python，索引序列化到 `rag_indexes` 表的 JSON 列。几千 chunk 够快；万级以上再换 pgvector / HNSW，只替换 `BM25Index` / `VectorIndex` 实现
+- **影响**：多一个 JSON 列的存储开销；换来零外部依赖、可测试、面试能逐行讲清公式
+
+### ADR-011 · HashingEmbedder 作为无密钥 baseline，不带符号
+
+- **状态**：已采纳（V0.3）
+- **背景**：本地 / CI 没有 embedding 服务密钥，但链路必须能完整跑通并有对照基线
+- **决定**：`HashingEmbedder`（CJK bigram → sha1 → 桶，全 +1，L2 归一化）。有 `DASHSCOPE_API_KEY` 时 `default_embedder()` 自动切 `APIEmbedder`，索引按 embedder 名缓存，不匹配自动重建
+- **理由**：带符号 hashing 在短 query vs 长 doc 时噪声压过信号，余弦可为负（实测 -0.04）；全 +1 实测相关 0.34 / 无关 0.10
+- **影响**：它是 baseline 不是生产方案；Evaluation 的 EXP-002（关键词）vs EXP-003（混合）就用它
