@@ -180,6 +180,14 @@ registry ──► [tools 筛选]   ─┘        │
 - **Checkpoint 回放**：点某轮"回放"→ 该轮结束时 AgentState.messages——模型下一轮将看到的内容
 - **HITL 审批**：waiting_human 状态的 Run 出现"审批 / 恢复"按钮，批准或拒绝（拒绝的错误会作为 tool message 喂回模型）
 
+## 4.8 Agent Memory（长期记忆，V0.5 提前）
+
+`app/agent/memory.py`：跨 run 的事实 / 偏好 / 结论存 `agent_memories` 表，检索复用 `rag.BM25Index`（千级记忆够用，量大换向量只换索引）。
+
+- **写入**：Agent 调 `remember(content, kind)` 工具
+- **读取**：① 显式 `recall_memory(query)` 工具；② run 开始时 Runtime 按任务自动召回 top-3，作为 `[长期记忆]` system 段插在主指令之后（`memory_recalled` 事件可观测）
+- 与 scratchpad 分工：scratchpad 是 run 内工作区，memory 跨 run；记忆是显式写入的，不是对话历史的隐性沉淀（后者留给 Checkpoint 回放）
+
 ## 5. Checkpoint
 
 表 `agent_checkpoints(run_id, iteration, state JSON, created_at)`，联合主键 `(run_id, iteration)`。保留全部历史（便于回放"第 3 轮时 Agent 看到了什么"），不覆盖。

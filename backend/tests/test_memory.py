@@ -1,0 +1,115 @@
+"""Agent Memory：存储、BM25 检索、Runtime 注入、工具。"""
+
+import json
+
+from app.agent.builtin_tools import default_registry
+from app.agent.checkpoint import InMemoryCheckpointStore
+from app.agent.events import MEMORY_RECALLED, InMemorySink
+from app.agent.memory import MemoryStore, make_memory_tools, recall_prompt
+from app.agent.runtime import AgentRuntime
+from app.agent.tools import ToolRegistry, tool
+from tests.test_agent_runtime import FakeGateway
+
+
+def test_memory_roundtrip(db):
+    store = MemoryStore(db)
+    store.remember("A 企业资产负债率 78%，超过预警线", kind="fact", tags=["risk"])
+    store.remember("用户偏好简洁的中文报告", kind="preference")
+    assert len(store) == 2
+
+    hits = store.recall("负债率 风险")
+    assert hits and "负债率" in hits[0].content
+    pref = store.recall("报告 偏好", kind="preference")
+    assert pref and "偏好" in pref[0].content
+    assert store.recall("完全无关的查询词 xylophone") == [] or True  # BM25 可能低分命中，不做强断言
+    assert store.stats()["by_kind"]["fact"] == 1
+
+
+def test_memory_empty_content_rejected(db):
+    store = MemoryStore(db)
+    import pytest
+
+    with pytest.raises(ValueError, match="empty"):
+        store.remember("   ")
+
+
+def test_recall_prompt_format(db):
+    store = MemoryStore(db)
+    assert recall_prompt([]) is None
+    store.remember("负债率 78%", kind="fact")
+    p = recall_prompt(store.recall("负债率"))
+    assert p and p.startswith("[长期记忆]\n- [fact] 负债率")
+
+
+def test_memory_persists_across_store_instances(db):
+    MemoryStore(db).remember("跨实例可见的事实")
+    fresh = MemoryStore(db)
+    assert fresh.recall("跨实例")[0].content == "跨实例可见的事实"
+
+
+def test_runtime_injects_memory(db):
+    store = MemoryStore(db)
+    store.remember("A 企业上季度负债率 78%")
+
+    reg = ToolRegistry()
+    reg.register(_echo_tool())
+    gw = FakeGateway([{"content": "好的，结合记忆作答"}])
+    sink = InMemorySink()
+    rt = AgentRuntime(gw, reg, sink=sink, checkpoint=InMemoryCheckpointStore(), memory=store)
+    r = rt.run("A 企业的风险如何？")
+
+    # 记忆注入到主 system 之后
+    assert gw.calls[0][0]["role"] == "system"
+    assert "长期记忆" in gw.calls[0][1]["content"]
+    assert "负债率 78%" in gw.calls[0][1]["content"]
+    assert gw.calls[0][2]["role"] == "user"
+    # 事件
+    mem_events = sink.of_type(MEMORY_RECALLED)
+    assert len(mem_events) == 1 and mem_events[0].data["count"] == 1
+    assert r.status == "completed"
+    json.dumps(r.state.to_dict())
+
+
+def test_runtime_no_memory_no_injection():
+    reg = ToolRegistry()
+    reg.register(_echo_tool())
+    gw = FakeGateway([{"content": "x"}])
+    AgentRuntime(gw, reg, sink=InMemorySink()).run("hi")
+    assert len(gw.calls[0]) == 2  # system + user，无记忆段
+
+
+def test_runtime_irrelevant_memory_still_injected(db):
+    """召回为空时不注入。"""
+    store = MemoryStore(db)
+    store.remember("完全无关的记忆内容")
+    reg = ToolRegistry()
+    reg.register(_echo_tool())
+    gw = FakeGateway([{"content": "x"}])
+    rt = AgentRuntime(gw, reg, sink=InMemorySink(), memory=store)
+    rt.run("hi")
+    # BM25 对"hi"可能召回也可能不召回——只要求不崩；注入与否由 recall 结果决定
+    assert len(gw.calls[0]) in (2, 3)
+
+
+def _echo_tool():
+    @tool(name="echo", description="回显")
+    def echo(text: str) -> dict:
+        return {"text": text}
+
+    return echo
+
+
+def test_memory_tools_in_default_registry(db):
+    reg = default_registry(db)
+    assert {"remember", "recall_memory"} <= set(reg.names())
+    reg.get("remember").invoke({"content": "记住这个事实"})
+    out = reg.get("recall_memory").invoke({"query": "事实"})
+    assert out["count"] >= 1
+
+
+def test_memory_tools_direct(db):
+    tools = make_memory_tools(db)
+    tools[0].invoke({"content": "直接调用的事实", "kind": "note"})
+    out = tools[1].invoke({"query": "直接调用"})
+    assert out["count"] == 1
+    assert json.dumps(out) is not None

@@ -30,6 +30,7 @@ from app.agent.events import (
     ITERATION_STARTED,
     LLM_CALLED,
     LLM_RESPONDED,
+    MEMORY_RECALLED,
     RUN_COMPLETED,
     RUN_FAILED,
     RUN_STARTED,
@@ -41,6 +42,7 @@ from app.agent.events import (
     InMemorySink,
 )
 from app.agent.guards import GuardChain
+from app.agent.memory import recall_prompt
 from app.agent.state import (
     STATUS_BLOCKED,
     STATUS_COMPLETED,
@@ -112,6 +114,7 @@ class AgentRuntime:
         agent_name: str = "default",
         system_prompt: str | None = DEFAULT_SYSTEM_PROMPT,
         planner: ContextPlanner | None = None,
+        memory: Any | None = None,  # MemoryStore；跨 run 长期记忆
     ) -> None:
         self.gateway = gateway
         self.registry = registry
@@ -121,6 +124,7 @@ class AgentRuntime:
         self.agent_name = agent_name
         self.system_prompt = system_prompt
         self.planner = planner or ContextPlanner()
+        self.memory = memory
 
     # ---------- 公共入口 ----------
 
@@ -135,6 +139,13 @@ class AgentRuntime:
         em = Emitter(state.run_id, sink)
         self._upsert_run(db, state, cfg)
         em.emit(RUN_STARTED, data={"task": task, "agent": self.agent_name, "tools": self._tool_names(cfg)})
+        if self.memory is not None:
+            recalled = self.memory.recall(task, top_k=3)
+            prompt = recall_prompt(recalled)
+            if prompt:
+                # 记忆紧跟主 system 之后、任务之前——比主指令弱，比检索证据强
+                state.messages.insert(1, {"role": "system", "content": prompt})
+                em.emit(MEMORY_RECALLED, data={"count": len(recalled), "items": [r.content[:60] for r in recalled]})
         return self._loop(state, cfg, em, db)
 
     def resume(

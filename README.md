@@ -98,6 +98,8 @@ cd frontend && pnpm build && pnpm lint
 - [x] **Evaluation System 骨架**：8 种评估器（含 ranking、llm_judge、ndcg）、3 种 Target、错误归因、实验对比、并行执行、Human 人工复核接口（2026-12-25）
 - [x] **Evaluation Lab 页面**：数据集管理、实验运行（RAG 模式对照）、结果详情（归因 + 人工复核按钮）、多实验对比（2026-12-25）
 - [x] **Ontology Studio 页面**：版本治理（校验/发布/Diff）、概念树、关系、规则、能力、证据审核（2026-12-25）
+- [x] **Agent Memory**：长期记忆表 + BM25 检索 + remember/recall_memory 工具 + Runtime 自动召回注入（2026-12-25）
+- [x] **分块策略**：语义切分（嵌入相似度断开）与父子分块（child 命中、parent 拼上下文）（2026-12-25）
 - [x] **V0.3 RAG Engine 骨架**：CJK bigram、Okapi BM25（纯 Python）、Hashing / API Embedder、RRF、三模式对照 API、索引持久化、`search_knowledge` Agent 工具（2026-12-24）
 - [ ] V0.3 剩余：语义 chunking、LLM Query Rewrite、BGE Reranker、真 embedding 实测
 - [ ] V0.4 Ontology Engine：自动解析、Agent 语义增强（后端已有）

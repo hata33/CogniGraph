@@ -86,7 +86,8 @@
 | --- | --- | --- |
 | 3+ | rag | retrieval_profile（检索策略持久化）、retrieval_log（检索日志，Evaluation 用）；chunk embedding 已存于 `rag_indexes.vectors` |
 | 3 | graph | entity_mapping、graph_sync_task（Outbox） |
-| 4+ | agent | agent（配置）、agent_version、tool（注册表持久化）、skill、memory；V0.5 起 |
+| 4+ | agent | agent（配置）、agent_version、tool（注册表持久化）、skill；V0.5 起 |
+| — | memory | `agent_memories`（已实现 V0.5 提前）：memory_id、kind、content、tags、run_id |
 | 5 | evaluation | dataset、dataset_item、experiment、evaluation_result |
 | — | iam | user、role、permission |
 

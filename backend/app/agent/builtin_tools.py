@@ -217,4 +217,8 @@ def default_registry(db: Session | None = None, version_id: int | None = None) -
 
         for t in make_rag_tools(db):
             reg.register(t)
+        from app.agent.memory import make_memory_tools
+
+        for t in make_memory_tools(db):
+            reg.register(t)
     return reg
