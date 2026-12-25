@@ -167,3 +167,54 @@ def test_plan_first_off_by_default():
     sink = InMemorySink()
     AgentRuntime(gw, ToolRegistry(), sink=sink, checkpoint=InMemoryCheckpointStore()).run("x")
     assert sink.of_type("plan_created") == []
+
+
+# ---------- Skills ----------
+
+
+def test_skill_registry_load():
+    from app.agent.skills import SkillRegistry
+
+    reg = SkillRegistry.load()
+    assert "rag_analysis" in reg.names()
+    skill = reg.get("rag_analysis")
+    assert "search_knowledge" in skill.tools and "工作方法" in skill.prompt
+    import pytest
+
+    with pytest.raises(KeyError, match="unknown skill"):
+        reg.get("nope")
+
+
+def test_runtime_skill_filters_tools_and_prompt(db):
+    from app.agent.skills import SkillRegistry
+    from app.rag.service import make_rag_tools
+
+    reg = ToolRegistry()
+    reg.register(_echo_tool())
+    for t in make_rag_tools(db):
+        reg.register(t)
+    gw = FakeGateway([{"content": "x"}])
+    sink = InMemorySink()
+    rt = AgentRuntime(gw, reg, sink=sink, checkpoint=InMemoryCheckpointStore(), skills=SkillRegistry.load())
+    r = rt.run("检索分析", config=RunConfig(skill="rag_analysis"))
+
+    # 只暴露 skill 白名单内的工具
+    assert set(gw.tools_seen[0] and {t["name"] for t in gw.tools_seen[0]}) <= {
+        "search_knowledge",
+        "list_knowledge",
+        "recall_memory",
+    }
+    # prompt 注入
+    system_msgs = [m for m in gw.calls[0] if m["role"] == "system"]
+    assert any("[技能：rag_analysis]" in m["content"] for m in system_msgs)
+    assert sink.of_type("skill_activated")[0].data["skill"] == "rag_analysis"
+    assert r.status == "completed"
+
+
+def test_runtime_unknown_skill_degrades():
+    gw = FakeGateway([{"content": "x"}])
+    sink = InMemorySink()
+    rt = AgentRuntime(gw, ToolRegistry(), sink=sink, checkpoint=InMemoryCheckpointStore())
+    r = rt.run("x", config=RunConfig(skill="nope"))
+    assert r.status == "completed"
+    assert sink.of_type("skill_activated")[0].data.get("skipped") is True

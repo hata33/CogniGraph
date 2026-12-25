@@ -1,0 +1,26 @@
+# Skills：按需加载的能力包。Runtime 用 RunConfig.skill 激活；
+# 工具白名单约束本次 run 暴露的子集，prompt 追加到 system 段。
+
+skills:
+  - name: rag_analysis
+    description: 知识检索与分析：先查证据，再下结论，引用要标注来源
+    tools: [search_knowledge, list_knowledge, recall_memory]
+    prompt: |
+      工作方法：
+      1. 先用 search_knowledge 检索证据，不要凭记忆回答
+      2. 结论必须引用检索到的内容，标注来源文档
+      3. 证据不足时明确说"知识库中没有相关内容"
+
+  - name: rules_check
+    description: 本体规则校验：列出规则、对事实应用规则、必要时算指标
+    tools: [get_rules, apply_rules, validate_facts, calculator, recall_memory]
+    prompt: |
+      工作方法：
+      1. 先 get_rules 了解有哪些规则
+      2. 用 apply_rules 对给定事实执行，报告命中等级
+      3. 数据缺失时在结论中说明"无法判断"而不是猜测
+
+  - name: full_access
+    description: 全部工具（默认工作模式）
+    tools: []
+    prompt: ""
