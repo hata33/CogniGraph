@@ -170,6 +170,16 @@ registry ──► [tools 筛选]   ─┘        │
 
 **不做**（V0.5）：Evidence Ranking、Memory Retrieval、LLM 压缩（用模型总结历史）、Context Cache。
 
+## 4.7 Agent Debugger 前端（Observability 工作台）
+
+页面 `frontend/src/pages/AgentDebugger.tsx`，消费本模块的 5 个只读 API + resume：
+
+- **Runs 列表**：状态筛选（待审批 / 完成 / 失败）、usage 概览
+- **执行时间线**：事件按迭代分组（Timeline），每条事件有类型图标、摘要、耗时；`eventDesc()` 把每种事件的 data 翻译成人话
+- **Context Inspector**：点某轮"上下文"→ 抽屉展示 ContextEngine 的 sections（token 分布、每段 kept/filtered/compacted/dropped 及原因）
+- **Checkpoint 回放**：点某轮"回放"→ 该轮结束时 AgentState.messages——模型下一轮将看到的内容
+- **HITL 审批**：waiting_human 状态的 Run 出现"审批 / 恢复"按钮，批准或拒绝（拒绝的错误会作为 tool message 喂回模型）
+
 ## 5. Checkpoint
 
 表 `agent_checkpoints(run_id, iteration, state JSON, created_at)`，联合主键 `(run_id, iteration)`。保留全部历史（便于回放"第 3 轮时 Agent 看到了什么"），不覆盖。

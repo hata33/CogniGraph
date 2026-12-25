@@ -1,4 +1,4 @@
-import { AppstoreOutlined, CloudUploadOutlined, ExperimentOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, BugOutlined, CloudUploadOutlined, ExperimentOutlined } from '@ant-design/icons'
 import { Alert, Badge, Layout, Menu, Tag, Typography, theme } from 'antd'
 import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
@@ -6,7 +6,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAppStore } from '../stores/useAppStore'
 
 // 后续阶段的模块：先占位，点击提示「规划中」
-const PLANNED = ['Ontology Studio', 'RAG Engine', 'Agent Studio', 'Reasoning Engine', 'Evaluation Center']
+const PLANNED = ['Ontology Studio', 'RAG Engine', 'Evaluation Lab']
 
 export default function AppLayout() {
   const {
@@ -49,6 +49,11 @@ export default function AppLayout() {
               key: '/llm',
               icon: <ExperimentOutlined />,
               label: <NavLink to="/llm">LLM Gateway</NavLink>,
+            },
+            {
+              key: '/debugger',
+              icon: <BugOutlined />,
+              label: <NavLink to="/debugger">Agent Debugger</NavLink>,
             },
             {
               type: 'divider',
