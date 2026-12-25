@@ -37,6 +37,7 @@ class ExperimentIn(BaseModel):
     target_config: dict = Field(default_factory=dict)
     evaluators: list[EvaluatorIn] = Field(min_length=1)
     repeat: int = Field(1, ge=1, le=5)
+    run_async: bool = False  # 需 Celery worker 运行中；否则同步
 
 
 class CompareIn(BaseModel):
@@ -49,6 +50,11 @@ class HumanReviewIn(BaseModel):
     passed: bool
     by: str = "reviewer"
     note: str | None = None
+
+
+class NewVersionIn(BaseModel):
+    name: str | None = None
+    cases: list[dict] | None = None
 
 
 class SynthesizeIn(BaseModel):
@@ -91,6 +97,25 @@ def delete_dataset(dataset_id: str, db: Session = Depends(get_db)):
         raise _err(e) from e
 
 
+@router.post("/datasets/{dataset_id}/versions", status_code=201)
+def new_dataset_version(dataset_id: str, body: NewVersionIn, db: Session = Depends(get_db)):
+    """派生新版本：cases 复制（可整体替换）。旧版本与其实验结果不受影响。"""
+    try:
+        return svc.new_dataset_version(
+            db, dataset_id, name=body.name, case_mutations={"cases": body.cases} if body.cases else None
+        )
+    except svc.EvaluationError as e:
+        raise _err(e) from e
+
+
+@router.get("/datasets/{dataset_id}/lineage")
+def dataset_lineage(dataset_id: str, db: Session = Depends(get_db)):
+    try:
+        return svc.dataset_lineage(db, dataset_id)
+    except svc.EvaluationError as e:
+        raise _err(e) from e
+
+
 @router.post("/datasets/synthesize", status_code=201)
 def synthesize(body: SynthesizeIn, db: Session = Depends(get_db)):
     try:
@@ -101,6 +126,23 @@ def synthesize(body: SynthesizeIn, db: Session = Depends(get_db)):
 
 @router.post("/experiments/run")
 def run_experiment(body: ExperimentIn, db: Session = Depends(get_db)):
+    if body.run_async:
+        try:
+            from app.worker import run_experiment as async_task
+
+            task = async_task.delay(
+                body.dataset_id,
+                ExperimentConfig(
+                    target_type=body.target_type,
+                    target_config=body.target_config,
+                    evaluators=[EvaluatorSpec(**e.model_dump()) for e in body.evaluators],
+                    repeat=body.repeat,
+                ).to_dict(),
+                body.label,
+            )
+            return {"task_id": task.id, "status": "queued"}
+        except ImportError:
+            pass  # celery 未安装 → 同步
     cfg = ExperimentConfig(
         target_type=body.target_type,
         target_config=body.target_config,

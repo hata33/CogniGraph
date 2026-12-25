@@ -19,6 +19,9 @@ dependencies = [
     "openpyxl>=3.1",
 ]
 
+[project.optional-dependencies]
+worker = ["celery>=5.4", "redis>=5.0"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.2",

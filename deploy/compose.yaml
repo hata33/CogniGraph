@@ -39,6 +39,21 @@ services:
       timeout: 3s
       retries: 10
 
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    env_file: ../.env
+    environment:
+      CG_DATABASE_URL: postgresql+psycopg://cognigraph:cognigraph@postgres:5432/cognigraph
+      CG_CELERY_BROKER: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command: sh -c "pip install celery redis && celery -A app.worker worker --loglevel=info"
+
   api:
     build:
       context: ..
@@ -47,6 +62,10 @@ services:
     environment:
       CG_DATABASE_URL: postgresql+psycopg://cognigraph:cognigraph@postgres:5432/cognigraph
       CG_CORS_ORIGINS: http://localhost:8080
+      CG_CELERY_BROKER: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
     ports: ["8000:8000"]
     depends_on:
