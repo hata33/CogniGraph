@@ -33,7 +33,8 @@ def search(
     top_k: int = 5,
     category: str | None = None,
     document_id: int | None = None,
-    rerank: bool = True,
+    rerank: bool | str = True,  # True=确定性 / "api"=接口重排（无密钥退回确定性）/ False=关闭
+    rewrite: bool = False,  # LLM 多查询改写（无密钥自动单查询）
     index_name: str = "default",
     with_context: bool = True,
 ) -> dict[str, Any]:
@@ -41,12 +42,24 @@ def search(
     stats = idx.load()
     if not stats:
         stats = idx.build()
+    if rerank == "api":
+        from app.rag.rewrite_rerank import APIReranker
+
+        reranker = APIReranker()
+    else:
+        reranker = phrase_boost_reranker if rerank else None
+    rewriter = None
+    if rewrite:
+        from app.rag.rewrite_rerank import auto_query_rewriter
+
+        rewriter = auto_query_rewriter()
     cfg = RetrievalConfig(
         mode=mode,
         top_k=top_k,
         category=category,
         document_id=document_id,
-        reranker=phrase_boost_reranker if rerank else None,
+        reranker=reranker,
+        query_rewriter=rewriter,
     )
     hits, trace = idx.retriever().search(query, cfg, with_trace=True)
     out: dict[str, Any] = {
