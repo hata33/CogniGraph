@@ -50,6 +50,8 @@ def run(case_input) -> TargetOutput(output, trace, latency_ms, error)
 
 LLM-as-a-Judge 已实现基础版：`llm_judge` 评估器经 Gateway 调模型打分，理由随 Score.detail 落库供人工复核校准；无密钥环境自动跳过、不把实验判为失败。人工评分界面仍未做。
 
+并行执行：`ExperimentConfig.max_workers > 1` 时用线程池并发跑 case（agent 目标强制串行——有状态、DB 写入、HITL 暂停）；SQLAlchemy Session 非线程安全，每个 case 建独立 Session 与 Target，结果按数据集原始顺序返回。大负载改走 Celery Worker，Runner 接口不变。
+
 **未做**：Human Evaluation 界面、NDCG、数据集版本管理。
 
 ## 4. 错误归因

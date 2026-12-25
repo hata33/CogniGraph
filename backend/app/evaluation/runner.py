@@ -1,16 +1,18 @@
 """ExperimentRunner：数据集 × 被测对象 × 评估器 → 批量执行 → 聚合指标。
 
-顺序执行（V0.7）：Agent 目标有状态且可能耗预算，并行留给 Celery 引入时。
+并行：max_workers>1 且目标非 agent 时用线程池（每 case 独立 Session 与 Target）；
+agent 目标有状态（DB 写入、HITL 暂停）强制串行。Celery 引入后大负载改走 Worker。
 聚合：pass_rate / mean_score / per_evaluator / per_tag / attribution_counts / latency p50 p95。
 """
 
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.evaluation.attribution import attribute
 from app.evaluation.evaluators import create_evaluator
@@ -33,38 +35,70 @@ def run_experiment(
     evaluators = [(spec, create_evaluator(spec.type, spec.params)) for spec in config.evaluators]
     if not evaluators:
         raise ValueError("config.evaluators is empty")
-    target = create_target(config.target_type, db, config.target_config)
-
-    case_results: list[CaseResult] = []
-    for case in dataset.cases:
-        repeats = max(1, config.repeat)
-        last: CaseResult | None = None
-        for _ in range(repeats):
-            out = target.run(case.input)
-            scores: list[Score] = []
-            for spec, ev in evaluators:
-                try:
-                    scores.append(ev.score(case, out.output, trace=out.trace))
-                except Exception as e:  # noqa: BLE001 — 评估器抛错记为 0 分，不中断实验
-                    scores.append(Score(spec.type, 0.0, {"error": str(e)}, passed=False))
-            passed = all(s.passed is not False for s in scores) and out.error is None
-            cr = CaseResult(
-                case_id=case.id,
-                output=out.output,
-                scores=scores,
-                passed=passed,
-                attribution=attribute(config.target_type, case, out.output, out.trace, passed, out.error),
-                latency_ms=out.latency_ms,
-                trace=out.trace,
-                error=out.error,
-            )
-            last = cr
-            if passed:
-                break  # repeat 只为重试不稳定的目标，通过即停
-        if last:
-            case_results.append(last)
+    if config.max_workers > 1 and config.target_type != "agent" and len(dataset.cases) > 1:
+        case_results = _run_parallel(db, dataset, config, evaluators)
+    else:
+        target = create_target(config.target_type, db, config.target_config)
+        case_results = [_run_case(db, target, evaluators, config, case) for case in dataset.cases]
 
     return _aggregate(exp_id, dataset, config, case_results)
+
+
+def _run_case(db: Session, target, evaluators, config: ExperimentConfig, case) -> CaseResult:
+    """单个 case：repeat 重试至通过或用尽，取最后一次结果。"""
+    last: CaseResult | None = None
+    for _ in range(max(1, config.repeat)):
+        try:
+            out = target.run(case.input)
+        except Exception as e:  # noqa: BLE001 — 目标抛异常（如模型未配置）记为该 case 的错误
+            from app.evaluation.targets import TargetOutput
+
+            out = TargetOutput(output=None, trace={}, latency_ms=0, error=f"{type(e).__name__}: {e}")
+        scores: list[Score] = []
+        for spec, ev in evaluators:
+            try:
+                scores.append(ev.score(case, out.output, trace=out.trace))
+            except Exception as e:  # noqa: BLE001 — 评估器抛错记为 0 分，不中断实验
+                scores.append(Score(spec.type, 0.0, {"error": str(e)}, passed=False))
+        passed = all(s.passed is not False for s in scores) and out.error is None
+        last = CaseResult(
+            case_id=case.id,
+            output=out.output,
+            scores=scores,
+            passed=passed,
+            attribution=attribute(config.target_type, case, out.output, out.trace, passed, out.error),
+            latency_ms=out.latency_ms,
+            trace=out.trace,
+            error=out.error,
+        )
+        if passed:
+            break  # repeat 只为重试不稳定的目标，通过即停
+    return last  # type: ignore[return-value]
+
+
+def _run_parallel(db: Session, dataset: Dataset, config: ExperimentConfig, evaluators) -> list[CaseResult]:
+    """线程池并行。SQLAlchemy Session 非线程安全：每个 case 建独立 Session 与 Target。
+
+    结果按 dataset.cases 原始顺序返回（futures 字典保序）。
+    agent 目标不走这里（有状态 + DB 写入 + HITL 暂停，串行才可靠）。
+    """
+    factory = sessionmaker(bind=db.get_bind(), autoflush=False, expire_on_commit=False) if db is not None else None
+    workers = min(config.max_workers, len(dataset.cases))
+    order: list = []
+    sessions: list = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures: dict = {}
+        for case in dataset.cases:
+            case_db = factory() if factory else db
+            if case_db is not None:
+                sessions.append(case_db)
+            target = create_target(config.target_type, case_db, config.target_config)
+            futures[pool.submit(_run_case, case_db, target, evaluators, config, case)] = case.id
+            order.append(case.id)
+        results_by_id = {cid: fut.result() for fut, cid in futures.items()}
+    for s in sessions:
+        s.close()
+    return [results_by_id[cid] for cid in order]
 
 
 def _aggregate(exp_id: str, dataset: Dataset, config: ExperimentConfig, results: list[CaseResult]) -> ExperimentResult:

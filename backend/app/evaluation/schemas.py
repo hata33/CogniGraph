@@ -86,6 +86,7 @@ class ExperimentConfig:
     target_config: dict[str, Any]  # mode / tools / model 等
     evaluators: list[EvaluatorSpec]
     repeat: int = 1  # 重复次数（LLM 有随机性时取多次）
+    max_workers: int = 1  # 并行 worker 数；agent 目标强制串行（有状态 + DB 会话）
     seed: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -94,6 +95,7 @@ class ExperimentConfig:
             "target_config": self.target_config,
             "evaluators": [e.to_dict() for e in self.evaluators],
             "repeat": self.repeat,
+            "max_workers": self.max_workers,
             "seed": self.seed,
         }
 
@@ -104,6 +106,7 @@ class ExperimentConfig:
             target_config=d.get("target_config", {}),
             evaluators=[EvaluatorSpec(**e) for e in d.get("evaluators", [])],
             repeat=d.get("repeat", 1),
+            max_workers=d.get("max_workers", 1),
             seed=d.get("seed"),
         )
 

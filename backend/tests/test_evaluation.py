@@ -434,9 +434,9 @@ def test_eval_api_validations(client):
 
 def test_rag_experiment_with_ranking_evaluator(db, gateway):
     """端到端：合成数据集 × RagTarget × ranking 评估器（Recall@2 / MRR）。"""
+    from app.evaluation.schemas import EvaluatorSpec as ES
     from app.rag.indexer import Indexer
     from app.rag.vector import HashingEmbedder
-    from app.evaluation.schemas import EvaluatorSpec as ES
 
     d1 = gateway  # noqa: F841 — fixture 顺序保证 gateway 可用
     ingest(db, gateway, "投资企业资产负债率超过75%应预警。".encode(), "制度.md")
@@ -462,3 +462,85 @@ def test_rag_experiment_with_ranking_evaluator(db, gateway):
     scores = detail["result"]["case_results"][0]["scores"]
     assert {sc["evaluator"] for sc in scores} == {"ranking"}
     assert any(sc["detail"].get("metric") in ("recall", "mrr") for sc in scores)
+
+
+def test_parallel_same_results_as_sequential():
+    """并行与串行结果一致，顺序保持。"""
+    import threading
+
+    from app.evaluation.schemas import Case, Dataset
+
+    idents: set[int] = set()
+
+    def fn(s):
+        idents.add(threading.get_ident())
+        return f"n{len(str(s))}"
+
+    cases = [Case(id=f"c{i}", input=str(i) * (i % 3 + 1), expected=f"n{(i % 3 + 1)}", tags=["t"]) for i in range(8)]
+    ds = Dataset(id="ds", name="p", cases=cases)
+    seq = run_experiment(
+        None,
+        ds,
+        ExperimentConfig(
+            target_type="function", target_config={"fn": fn}, evaluators=[EvaluatorSpec(type="exact_match")]
+        ),
+    )
+    par = run_experiment(
+        None,
+        ds,
+        ExperimentConfig(
+            target_type="function",
+            target_config={"fn": fn},
+            evaluators=[EvaluatorSpec(type="exact_match")],
+            max_workers=4,
+        ),
+    )
+
+    assert len(idents) > 1, "expected multiple threads"
+    assert [c.case_id for c in par.case_results] == [c.case_id for c in seq.case_results] == [c.id for c in cases]
+    assert par.pass_rate == seq.pass_rate == 1.0
+    assert par.mean_score == seq.mean_score
+    # repeat/max_workers 序列化往返
+    cfg = ExperimentConfig(
+        target_type="function", target_config={}, evaluators=[EvaluatorSpec(type="exact_match")], max_workers=4
+    )
+    assert ExperimentConfig.from_dict(cfg.to_dict()).max_workers == 4
+
+
+def test_parallel_rag_target_with_db(db, gateway):
+    """并行 RagTarget：每 case 独立 Session，DB 读一致。"""
+    from app.rag.indexer import Indexer
+    from app.rag.vector import HashingEmbedder
+
+    ingest(db, gateway, "投资企业资产负债率超过75%应预警。".encode(), "制度.md")
+    ingest(db, gateway, "AI Agent 上下文工程与记忆管理。".encode(), "技术.md")
+    Indexer(db, embedder=HashingEmbedder(dim=64), name="default").build()
+
+    ds = svc.synthesize_rag_dataset(db, n=5)
+    for workers in (1, 3):
+        cfg = ExperimentConfig(
+            target_type="rag",
+            target_config={"mode": "hybrid", "top_k": 2},
+            evaluators=[EvaluatorSpec(type="ranking", params={"metric": "recall", "k": 2})],
+            max_workers=workers,
+        )
+        out = svc.run_and_save(db, ds["dataset_id"], cfg, label=f"w{workers}")
+        assert out["summary"]["pass_rate"] >= 0.5
+    # 两次运行结果一致（并行不影响结果）
+    exps = svc.list_experiments(db)
+    r1 = svc.get_experiment(db, exps[-1]["experiment_id"])["result"]
+    r2 = svc.get_experiment(db, exps[0]["experiment_id"])["result"]
+    assert r1["pass_rate"] == r2["pass_rate"] and r1["mean_score"] == r2["mean_score"]
+
+
+def test_agent_target_forced_serial(db):
+    """agent 目标即使 max_workers>1 也串行（且无模型时每 case 都报 model_error）。"""
+    ds = Dataset(
+        id="ds", name="a", cases=[Case(id="c1", input="t1", expected="x"), Case(id="c2", input="t2", expected="x")]
+    )
+    cfg = ExperimentConfig(
+        target_type="agent", target_config={}, evaluators=[EvaluatorSpec(type="exact_match")], max_workers=4
+    )
+    r = run_experiment(db, ds, cfg)
+    assert r.pass_rate == 0.0
+    assert all(c.attribution and c.attribution.category == "model_error" for c in r.case_results)
