@@ -188,6 +188,13 @@ registry ──► [tools 筛选]   ─┘        │
 - **读取**：① 显式 `recall_memory(query)` 工具；② run 开始时 Runtime 按任务自动召回 top-3，作为 `[长期记忆]` system 段插在主指令之后（`memory_recalled` 事件可观测）
 - 与 scratchpad 分工：scratchpad 是 run 内工作区，memory 跨 run；记忆是显式写入的，不是对话历史的隐性沉淀（后者留给 Checkpoint 回放）
 
+## 4.9 MCP Server（工具协议）
+
+`app/mcp_server.py`：把 ToolRegistry 暴露为 MCP 服务器（JSON-RPC 2.0 over stdio，`python -m app.mcp_server`）。
+支持 initialize / tools/list / tools/call / ping。任何 MCP 客户端都能接入平台工具——
+「平台能力可被外部复用」的落点。错误语义按规范：工具执行错误放 result.isError=true（工具级），
+未知方法才是协议错误 -32601。子进程端到端测试验证真实 stdio 交互。
+
 ## 5. Checkpoint
 
 表 `agent_checkpoints(run_id, iteration, state JSON, created_at)`，联合主键 `(run_id, iteration)`。保留全部历史（便于回放"第 3 轮时 Agent 看到了什么"），不覆盖。
