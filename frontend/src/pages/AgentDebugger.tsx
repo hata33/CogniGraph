@@ -129,6 +129,7 @@ export default function AgentDebugger() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [resumeOpen, setResumeOpen] = useState(false)
+  const [rerunOpen, setRerunOpen] = useState(false)
 
   const loadRuns = useCallback(async () => {
     try {
@@ -195,6 +196,26 @@ export default function AgentDebugger() {
       setLoading(false)
     }
   }, [selected])
+
+  const rerun = useCallback(
+    async (task: string, maxIterations: number, tokenBudget: number) => {
+      if (!selected) return
+      setLoading(true)
+      setError(null)
+      try {
+        const r = await agentApi.runTask({ task, max_iterations: maxIterations, token_budget: tokenBudget })
+        await loadRuns()
+        const fresh = await agentApi.run(r.run_id)
+        await openRun(fresh)
+        setRerunOpen(false)
+      } catch (e) {
+        setError(errorText(e))
+      } finally {
+        setLoading(false)
+      }
+    },
+    [selected, loadRuns, openRun],
+  )
 
   const resume = useCallback(async (approved: boolean) => {
     if (!selected) return
@@ -283,11 +304,14 @@ export default function AgentDebugger() {
             </Space>
           }
           extra={
-            selected.status === 'waiting_human' && (
-              <Button type="primary" danger onClick={() => setResumeOpen(true)}>
-                审批 / 恢复
-              </Button>
-            )
+            <Space>
+              <Button onClick={() => setRerunOpen(true)}>重新执行（回归）</Button>
+              {selected.status === 'waiting_human' && (
+                <Button type="primary" danger onClick={() => setResumeOpen(true)}>
+                  审批 / 恢复
+                </Button>
+              )}
+            </Space>
           }
         >
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
@@ -467,6 +491,23 @@ export default function AgentDebugger() {
             </Button>
           </Space>
         )}
+      </Modal>
+
+      {/* ---- 回归重跑对话框 ---- */}
+      <Modal title="重新执行（回归测试）" open={rerunOpen} onCancel={() => setRerunOpen(false)} footer={null}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+          <Typography.Text type="secondary">
+            用相同任务与配置再跑一次。结合 Evaluation Lab 的数据集可做回归对比。
+          </Typography.Text>
+          <Button
+            type="primary"
+            block
+            loading={loading}
+            onClick={() => selected && rerun(selected.task, selected.config?.max_iterations ?? 10, selected.config?.token_budget ?? 50000)}
+          >
+            执行
+          </Button>
+        </Space>
       </Modal>
     </Space>
   )

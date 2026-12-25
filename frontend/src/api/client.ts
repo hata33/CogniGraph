@@ -116,6 +116,8 @@ export interface RunResultView {
 export const agentApi = {
   runs: (status?: string) =>
     request<{ runs: AgentRun[] }>(`/api/agent/runs${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  runTask: (body: { task: string; max_iterations?: number; token_budget?: number }) =>
+    request<RunResultView>('/api/agent/run', json(body)),
   run: (runId: string) => request<AgentRun>(`/api/agent/runs/${runId}`),
   events: (runId: string) =>
     request<{ run_id: string; events: AgentEvent[] }>(`/api/agent/runs/${runId}/events`),
