@@ -27,6 +27,7 @@ class RunRequest(BaseModel):
     idempotency: bool = True
     temperature: float = Field(0.2, ge=0, le=2)
     ontology_version_id: int | None = None
+    plan_first: bool = False
     context_budget: int = Field(12_000, ge=2_000)
     keep_recent: int = Field(6, ge=0, le=50)
     tool_tags: set[str] | None = None
