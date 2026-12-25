@@ -1,0 +1,24 @@
+{
+  "$meta/storage_identity": {
+    "schema_version": 1,
+    "updated_at": "2026-12-25T15:41:17.509144+00:00",
+    "updated_by": "lightrag.initialize_storages",
+    "value": {
+      "uuid": "c46ff377-9de8-42e2-93fb-25b548c11f35"
+    },
+    "create_time": 1798213277,
+    "update_time": 1798213277,
+    "_id": "$meta/storage_identity"
+  },
+  "$meta/json_shard": {
+    "schema_version": 1,
+    "updated_at": "2026-12-25T15:41:17.509162+00:00",
+    "updated_by": "lightrag.initialize_storages",
+    "value": {
+      "workspace": ""
+    },
+    "create_time": 1798213277,
+    "update_time": 1798213277,
+    "_id": "$meta/json_shard"
+  }
+}

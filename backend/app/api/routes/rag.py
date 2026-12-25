@@ -104,3 +104,40 @@ def compare(req: CompareRequest, db: Session = Depends(get_db)):
         "only_bm25_in_hybrid": len(hh & hb - hv),
     }
     return out
+
+
+# ---------- LightRAG（GraphRAG，源码集成） ----------
+
+
+class LightRAGIngestRequest(BaseModel):
+    text: str = Field(min_length=1)
+    doc_id: str | None = None
+    index_name: str = "default"
+
+
+class LightRAGQueryRequest(BaseModel):
+    query: str = Field(min_length=1)
+    mode: str = Field("hybrid", pattern="^(naive|local|global|hybrid|mix)$")
+    top_k: int = Field(6, ge=1, le=20)
+    only_context: bool = False  # True=只取检索上下文（诊断用）
+    index_name: str = "default"
+
+
+@router.post("/lightrag/ingest")
+async def lightrag_ingest(req: LightRAGIngestRequest):
+    """写入文本并构建 LightRAG 图谱索引（同步等待完成）。"""
+    from app.rag import lightrag_bridge as bridge
+
+    rag = bridge.get_lightrag(req.index_name)
+    return await bridge.ingest(rag, req.text, doc_id=req.doc_id)
+
+
+@router.post("/lightrag/query")
+async def lightrag_query(req: LightRAGQueryRequest):
+    """LightRAG 检索：naive=纯向量 / local=实体 / global=主题 / hybrid=关键词双路 / mix=全混合。"""
+    from app.rag import lightrag_bridge as bridge
+
+    rag = bridge.get_lightrag(req.index_name)
+    return await bridge.query(
+        rag, req.query, mode=req.mode, top_k=req.top_k, only_context=req.only_context
+    )
