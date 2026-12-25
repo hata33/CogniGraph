@@ -4,7 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.routes.llm import get_gateway
 from app.core.db import get_db
+from app.llm.gateway import LLMError, LLMGateway
+from app.llm.router import NoModelAvailable
+from app.ontology import extractor as svc_extract
 from app.ontology import service as svc
 from app.ontology.service import OntologyError
 
@@ -151,9 +155,31 @@ class ReviewIn(BaseModel):
     reviewed_by: str | None = None
 
 
+class ExtractIn(BaseModel):
+    document_id: int
+    ontology_id: int | None = None
+    created_by: str | None = "extractor"
+
+
 class FactsIn(BaseModel):
     facts: dict = Field(default_factory=dict)
     codes: list[str] | None = None
+
+
+@router.post("/extract", status_code=201)
+def extract(body: ExtractIn, db: Session = Depends(get_db), gateway: LLMGateway = Depends(get_gateway)):
+    """AI 自动建模：文档 → draft 候选（概念/关系/规则/术语）+ Evidence。无模型密钥返回 503。"""
+    try:
+        report = svc_extract.extract_from_document(
+            db, gateway, body.document_id, ontology_id=body.ontology_id, created_by=body.created_by
+        )
+    except OntologyError as e:
+        raise _err(e) from e
+    except NoModelAvailable as e:
+        raise HTTPException(503, str(e)) from e
+    except LLMError as e:
+        raise HTTPException(502, str(e)) from e
+    return report.to_dict()
 
 
 # ---------- 本体与版本 ----------
