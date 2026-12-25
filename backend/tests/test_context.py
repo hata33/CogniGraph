@@ -55,7 +55,7 @@ def test_budget_ratios_must_sum_to_one():
 def registry():
     reg = ToolRegistry()
 
-    @tool(name="math", description="m", tags=["math"])
+    @tool(name="math", description="四则运算与表达式计算", tags=["math"])
     def math_(expression: str) -> dict:
         """算。
 
@@ -63,7 +63,7 @@ def registry():
         """
         return {}
 
-    @tool(name="search", description="s", tags=["rag", "knowledge"])
+    @tool(name="search", description="在知识库中检索文档片段", tags=["rag", "knowledge"])
     def search(q: str) -> dict:
         """搜。
 
@@ -71,7 +71,7 @@ def registry():
         """
         return {}
 
-    @tool(name="mail", description="m2", tags=["side_effect"])
+    @tool(name="mail", description="发送邮件通知", tags=["side_effect"])
     def mail(to: str) -> dict:
         """发。
 
@@ -257,3 +257,87 @@ def test_bundle_serializable(registry):
         "tool_names",
         "sections",
     }
+
+
+# ---------- Tool Retrieval（auto 策略） ----------
+
+
+def test_tool_auto_selects_relevant_subset(registry):
+    from app.agent.context import ToolSelection
+
+    b = ContextPlanner().assemble(
+        [{"role": "user", "content": "检索知识库里关于负债率的资料"}],
+        registry,
+        ToolSelection(strategy="auto", max_tools=2, task_hint="在知识库检索"),
+    )
+    names = [t["name"] for t in b.tools]
+    assert len(names) <= 2 and "search" in names  # 只保留 BM25 有分的工具
+    assert b.sections[1].detail.get("strategy") == "auto"
+
+
+def test_tool_auto_empty_hint_falls_back_to_all(registry):
+    b = ContextPlanner().assemble([], registry, ToolSelection(strategy="auto", max_tools=2))
+    assert len(b.tools) == 3  # 无任务提示 → 全部
+
+
+# ---------- Planner 缓存 ----------
+
+
+def test_planner_cache_hits(registry):
+    planner = ContextPlanner()
+    msgs = [{"role": "user", "content": "hi"}]
+    b1 = planner.assemble(msgs, registry)
+    b2 = planner.assemble(msgs, registry)
+    assert b1 is b2  # 同输入复用缓存对象
+    # 消息变化 → 缓存失效
+    b3 = planner.assemble(msgs + [{"role": "user", "content": "再来"}], registry)
+    assert b3 is not b1
+
+
+def test_planner_cache_eviction(registry):
+    planner = ContextPlanner(cache_size=2)
+    for i in range(3):
+        planner.assemble([{"role": "user", "content": f"m{i}"}], registry)
+    # cache_size=2 → 最早的被逐出，重新 assemble 正常
+    b = planner.assemble([{"role": "user", "content": "m0"}], registry)
+    assert b.messages[-1]["content"] == "m0"
+
+
+# ---------- Runtime：auto 工具 + evidence 注入 ----------
+
+
+def test_runtime_tool_auto(registry):
+    gw = FakeGateway([{"content": "x"}])
+    rt = AgentRuntime(gw, registry, sink=InMemorySink(), checkpoint=InMemoryCheckpointStore())
+    r = rt.run("检索知识库 负债率", config=RunConfig(tool_auto=True, max_tools=2))
+    assert r.status == "completed"
+    ctx = r.state.context_snapshots["1"]
+    assert ctx["tool_count"] <= 2 and "search" in ctx["tool_names"]
+
+
+def test_runtime_evidence_attached(registry):
+    from app.rag.fusion import Hit
+
+    def provider(task: str):
+        return [Hit(chunk_id=1, document_id=1, filename="制度.pdf", content="负债率 78% 超标", score=0.9)]
+
+    gw = FakeGateway([{"content": "基于证据回答"}])
+    sink = InMemorySink()
+    rt = AgentRuntime(gw, registry, sink=sink, checkpoint=InMemoryCheckpointStore(), evidence_provider=provider)
+    r = rt.run("A 企业有什么风险")
+    ev = sink.of_type("evidence_attached")
+    assert len(ev) == 1 and ev[0].data["count"] == 1 and ev[0].data["sources"] == ["制度.pdf"]
+    # 证据段插入 system 区
+    assert gw.calls[0][1]["role"] == "system" and "检索证据" in gw.calls[0][1]["content"]
+
+
+def test_runtime_evidence_provider_failure_tolerated(registry):
+    def bad_provider(task):
+        raise RuntimeError("rag down")
+
+    gw = FakeGateway([{"content": "x"}])
+    sink = InMemorySink()
+    rt = AgentRuntime(gw, registry, sink=sink, checkpoint=InMemoryCheckpointStore(), evidence_provider=bad_provider)
+    r = rt.run("x")
+    assert r.status == "completed"  # 证据预取失败不影响 run
+    assert sink.of_type("evidence_attached")[0].data.get("error")

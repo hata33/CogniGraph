@@ -93,9 +93,11 @@ ToolStrategy = Literal["all", "allowlist", "tags"]
 
 @dataclass
 class ToolSelection:
-    strategy: ToolStrategy = "all"
+    strategy: ToolStrategy | str = "all"  # all / allowlist / tags / auto
     allow: set[str] | None = None  # strategy=allowlist
-    tags: set[str] | None = None  # strategy=tags（任一 tag 命中即可）
+    tags: set[str] | None = None  # strategy=tags
+    max_tools: int | None = None  # strategy=auto：按任务相关性保留前 N 个工具
+    task_hint: str = ""  # strategy=auto：任务文本（工具检索 query）
 
 
 # ---------- 产出 ----------
@@ -182,14 +184,44 @@ def compact_tool_message(msg: dict[str, Any], max_chars: int = 80) -> dict[str, 
 
 @dataclass
 class ContextPlanner:
-    """无状态：输入 (messages, registry, selection)，输出 ContextBundle。"""
+    """组装上下文。带 LRU 缓存：相同 (messages 尾部, 工具集, 预算) 直接复用上次结果。"""
 
     budget: TokenBudget = field(default_factory=TokenBudget)
     keep_recent: int = 6  # 最近 N 条消息原样保留（含本轮 user）
     truncate_chars: int = 200
     compact_chars: int = 80
+    cache_size: int = 32
+
+    def __post_init__(self) -> None:
+        from collections import OrderedDict
+
+        self._cache: OrderedDict[tuple, ContextBundle] = OrderedDict()
 
     def assemble(
+        self,
+        messages: list[dict[str, Any]],
+        registry: ToolRegistry,
+        selection: ToolSelection | None = None,
+    ) -> ContextBundle:
+        cache_key = (
+            self.budget.total,
+            self.keep_recent,
+            len(messages),
+            json.dumps(messages[-2:], ensure_ascii=False, default=str)[:2000],
+            json.dumps(selection.__dict__ if selection else {}, sort_keys=True, default=str),
+            tuple(registry.names()),
+        )
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            self._cache.move_to_end(cache_key)
+            return cached
+        bundle = self._assemble(messages, registry, selection)
+        self._cache[cache_key] = bundle
+        if len(self._cache) > self.cache_size:
+            self._cache.popitem(last=False)
+        return bundle
+
+    def _assemble(
         self,
         messages: list[dict[str, Any]],
         registry: ToolRegistry,
@@ -252,6 +284,21 @@ class ContextPlanner:
             return names & (sel.allow or set())
         if sel.strategy == "tags" and sel.tags:
             return {n for n in names if registry.find(n) and (registry.find(n).tags & sel.tags)}
+        if sel.strategy == "auto" and registry.names():
+            # Tool Retrieval：BM25 按任务文本与工具描述的相关性排序，保留 top N
+            from app.rag.bm25 import BM25Index
+
+            idx = BM25Index()
+            desc = {}
+            for n in names:
+                t = registry.find(n)
+                desc[n] = f"{t.name} {t.description} {' '.join(sorted(t.tags))}"
+                idx.add(n, desc[n])
+            query = sel.task_hint or ""
+            scored = idx.search(query, top_k=sel.max_tools or 8)
+            if not scored:  # 空任务 → 全部（退化为 all）
+                return names
+            return {k for k, _ in scored}
         return names
 
     def _compress_history(self, rest: list[dict[str, Any]], tokens: int) -> tuple[list[dict[str, Any]], list[Section]]:

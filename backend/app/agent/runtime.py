@@ -26,6 +26,7 @@ from app.agent.events import (
     APPROVAL_REQUESTED,
     CHECKPOINT_SAVED,
     CONTEXT_ASSEMBLED,
+    EVIDENCE_ATTACHED,
     GUARD_CHECKED,
     ITERATION_STARTED,
     LLM_CALLED,
@@ -81,6 +82,8 @@ class RunConfig:
     tool_tags: set[str] | None = None  # 只给带这些 tag 的工具；None = 全部
     plan_first: bool = False  # 先规划后执行（planning 模型调用，失败降级普通循环）
     skill: str | None = None  # 激活的 Skill（工具白名单 + 方法论提示）
+    tool_auto: bool = False  # Context Engine Tool Retrieval：按任务相关性自动选工具
+    max_tools: int = 8  # auto 模式下保留的工具数上限
 
 
 @dataclass
@@ -122,6 +125,7 @@ class AgentRuntime:
         planner: ContextPlanner | None = None,
         memory: Any | None = None,  # MemoryStore；跨 run 长期记忆
         skills: SkillRegistry | None = None,
+        evidence_provider: Any | None = None,  # callable(task) -> [Hit]；RAG 证据预取
     ) -> None:
         self.gateway = gateway
         self.registry = registry
@@ -133,6 +137,7 @@ class AgentRuntime:
         self.planner = planner or ContextPlanner()
         self.memory = memory
         self.skills = skills or SkillRegistry()
+        self.evidence_provider = evidence_provider
 
     # ---------- 公共入口 ----------
 
@@ -143,6 +148,7 @@ class AgentRuntime:
 
         cfg = config or RunConfig()
         state = new_state(run_id or new_run_id(), self.system_prompt, task)
+        state.scratchpad["task"] = task
         sink = self._make_sink(db, state.run_id)
         em = Emitter(state.run_id, sink)
         self._upsert_run(db, state, cfg)
@@ -151,11 +157,24 @@ class AgentRuntime:
             try:
                 skill = self.skills.get(cfg.skill)
                 em.emit(
-                    SKILL_ACTIVATED, data={"skill": skill.name, "tools": skill.tools, "description": skill.description}
+                    SKILL_ACTIVATED,
+                    data={"skill": skill.name, "tools": skill.tools, "description": skill.description[:100]},
                 )
             except KeyError as e:
                 em.emit(SKILL_ACTIVATED, data={"skipped": True, "reason": str(e)[:100]})
         em.emit(RUN_STARTED, data={"task": task, "agent": self.agent_name, "tools": self._tool_names(cfg)})
+        if self.evidence_provider is not None:
+            try:
+                hits = self.evidence_provider(task)
+                if hits:
+                    section = "[检索证据（按相关性排序，引用时标注来源）]\n" + "\n".join(
+                        f"- ({h.filename}) {h.content[:200]}" for h in hits[:3]
+                    )
+                    insert_at = sum(1 for m in state.messages if m.get("role") == "system")
+                    state.messages.insert(insert_at, {"role": "system", "content": section})
+                    em.emit(EVIDENCE_ATTACHED, data={"count": len(hits[:3]), "sources": [h.filename for h in hits[:3]]})
+            except Exception as e:  # noqa: BLE001 — 证据预取失败不阻塞 run
+                em.emit(EVIDENCE_ATTACHED, data={"error": str(e)[:100]})
         if skill:
             # Skill：工具白名单（与 allowlist 取交集）+ 方法论提示
             if skill.tools:
@@ -257,11 +276,16 @@ class AgentRuntime:
                 )
                 # Context Engine：决定本轮模型看到什么
                 planner = self._planner_for(cfg)
-                selection = ToolSelection(
-                    strategy="allowlist" if cfg.tool_allowlist else ("tags" if cfg.tool_tags else "all"),
-                    allow=cfg.tool_allowlist,
-                    tags=cfg.tool_tags,
-                )
+                if cfg.tool_auto:
+                    selection = ToolSelection(
+                        strategy="auto", max_tools=cfg.max_tools, task_hint=str(state.scratchpad.get("task", ""))
+                    )
+                else:
+                    selection = ToolSelection(
+                        strategy="allowlist" if cfg.tool_allowlist else ("tags" if cfg.tool_tags else "all"),
+                        allow=cfg.tool_allowlist,
+                        tags=cfg.tool_tags,
+                    )
                 bundle = planner.assemble(state.messages, self.registry, selection)
                 state.context_snapshots[str(state.iteration)] = bundle.summary()
                 em.emit(CONTEXT_ASSEMBLED, iteration=state.iteration, parent=parent, data=bundle.summary())
