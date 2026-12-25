@@ -31,6 +31,7 @@ from app.agent.events import (
     LLM_CALLED,
     LLM_RESPONDED,
     MEMORY_RECALLED,
+    PLAN_CREATED,
     RUN_COMPLETED,
     RUN_FAILED,
     RUN_STARTED,
@@ -43,6 +44,7 @@ from app.agent.events import (
 )
 from app.agent.guards import GuardChain
 from app.agent.memory import recall_prompt
+from app.agent.planning import make_plan, plan_system_section
 from app.agent.state import (
     STATUS_BLOCKED,
     STATUS_COMPLETED,
@@ -75,6 +77,7 @@ class RunConfig:
     context_budget: int = 12_000  # 每次模型调用的上下文 token 预算（与累计 token_budget 是两回事）
     keep_recent: int = 6
     tool_tags: set[str] | None = None  # 只给带这些 tag 的工具；None = 全部
+    plan_first: bool = False  # 先规划后执行（planning 模型调用，失败降级普通循环）
 
 
 @dataclass
@@ -146,6 +149,24 @@ class AgentRuntime:
                 # 记忆紧跟主 system 之后、任务之前——比主指令弱，比检索证据强
                 state.messages.insert(1, {"role": "system", "content": prompt})
                 em.emit(MEMORY_RECALLED, data={"count": len(recalled), "items": [r.content[:60] for r in recalled]})
+        if cfg.plan_first:
+            plan = make_plan(self.gateway, task, self._tool_names(cfg), db=db)
+            if plan:
+                state.scratchpad["plan"] = plan
+                section = plan_system_section(plan)
+                # 计划段插在 system 主指令与记忆之后
+                insert_at = 2 if any(m.get("role") == "system" for m in state.messages[1:2]) else 1
+                state.messages.insert(insert_at, {"role": "system", "content": section})
+                em.emit(
+                    PLAN_CREATED,
+                    data={
+                        "subtasks": plan["subtasks"],
+                        "done_when": plan.get("done_when", ""),
+                        "model": plan.get("model"),
+                    },
+                )
+            else:
+                em.emit(PLAN_CREATED, data={"skipped": True})
         return self._loop(state, cfg, em, db)
 
     def resume(

@@ -6,7 +6,7 @@ from app.agent.builtin_tools import default_registry
 from app.agent.checkpoint import InMemoryCheckpointStore
 from app.agent.events import MEMORY_RECALLED, InMemorySink
 from app.agent.memory import MemoryStore, make_memory_tools, recall_prompt
-from app.agent.runtime import AgentRuntime
+from app.agent.runtime import AgentRuntime, RunConfig
 from app.agent.tools import ToolRegistry, tool
 from tests.test_agent_runtime import FakeGateway
 
@@ -113,3 +113,57 @@ def test_memory_tools_direct(db):
     out = tools[1].invoke({"query": "直接调用"})
     assert out["count"] == 1
     assert json.dumps(out) is not None
+
+
+# ---------- Planning ----------
+
+
+def test_plan_first_injects_plan_and_event(db):
+    from app.agent.planning import make_plan, plan_system_section
+
+    plan = {"subtasks": ["查负债率", "应用规则", "写结论"], "done_when": "给出等级", "model": "fake"}
+    gw = FakeGateway(
+        [
+            {"content": json.dumps(plan, ensure_ascii=False)},  # planning 调用
+            {"content": "完成"},  # 主循环第一轮直接完成
+        ]
+    )
+    reg = ToolRegistry()
+    reg.register(_echo_tool())
+    sink = InMemorySink()
+    rt = AgentRuntime(gw, reg, sink=sink, checkpoint=InMemoryCheckpointStore())
+    r = rt.run("分析 A 企业风险", config=RunConfig(plan_first=True))
+
+    assert r.status == "completed"
+    # 规划进 scratchpad
+    assert r.state.scratchpad["plan"]["subtasks"] == ["查负债率", "应用规则", "写结论"]
+    # 计划 system 段注入（system 主指令 → 计划 → user）
+    assert "[执行计划]" in gw.calls[1][1]["content"]
+    assert gw.calls[1][1]["role"] == "system"
+    assert gw.calls[1][2]["role"] == "user"
+    # 事件
+    plan_ev = sink.of_type("plan_created")
+    assert len(plan_ev) == 1 and plan_ev[0].data["subtasks"][0] == "查负债率"
+    assert make_plan is not None and plan_system_section(plan).startswith("[执行计划]")
+
+
+def test_plan_first_degrades_on_bad_plan(db):
+    gw = FakeGateway(
+        [
+            {"content": "不是 JSON"},  # 规划失败
+            {"content": "done"},
+        ]
+    )
+    sink = InMemorySink()
+    rt = AgentRuntime(gw, ToolRegistry(), sink=sink, checkpoint=InMemoryCheckpointStore())
+    r = rt.run("x", config=RunConfig(plan_first=True))
+    assert r.status == "completed"  # 降级不终止
+    assert sink.of_type("plan_created")[0].data.get("skipped") is True
+    assert "plan" not in r.state.scratchpad
+
+
+def test_plan_first_off_by_default():
+    gw = FakeGateway([{"content": "x"}])
+    sink = InMemorySink()
+    AgentRuntime(gw, ToolRegistry(), sink=sink, checkpoint=InMemoryCheckpointStore()).run("x")
+    assert sink.of_type("plan_created") == []
