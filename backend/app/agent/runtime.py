@@ -35,6 +35,7 @@ from app.agent.events import (
     RUN_COMPLETED,
     RUN_FAILED,
     RUN_STARTED,
+    SKILL_ACTIVATED,
     TOOL_CALLED,
     TOOL_RETURNED,
     CompositeSink,
@@ -45,6 +46,7 @@ from app.agent.events import (
 from app.agent.guards import GuardChain
 from app.agent.memory import recall_prompt
 from app.agent.planning import make_plan, plan_system_section
+from app.agent.skills import SkillRegistry
 from app.agent.state import (
     STATUS_BLOCKED,
     STATUS_COMPLETED,
@@ -78,6 +80,7 @@ class RunConfig:
     keep_recent: int = 6
     tool_tags: set[str] | None = None  # 只给带这些 tag 的工具；None = 全部
     plan_first: bool = False  # 先规划后执行（planning 模型调用，失败降级普通循环）
+    skill: str | None = None  # 激活的 Skill（工具白名单 + 方法论提示）
 
 
 @dataclass
@@ -118,6 +121,7 @@ class AgentRuntime:
         system_prompt: str | None = DEFAULT_SYSTEM_PROMPT,
         planner: ContextPlanner | None = None,
         memory: Any | None = None,  # MemoryStore；跨 run 长期记忆
+        skills: SkillRegistry | None = None,
     ) -> None:
         self.gateway = gateway
         self.registry = registry
@@ -128,6 +132,7 @@ class AgentRuntime:
         self.system_prompt = system_prompt
         self.planner = planner or ContextPlanner()
         self.memory = memory
+        self.skills = skills or SkillRegistry()
 
     # ---------- 公共入口 ----------
 
@@ -141,7 +146,25 @@ class AgentRuntime:
         sink = self._make_sink(db, state.run_id)
         em = Emitter(state.run_id, sink)
         self._upsert_run(db, state, cfg)
+        skill = None
+        if cfg.skill:
+            try:
+                skill = self.skills.get(cfg.skill)
+                em.emit(
+                    SKILL_ACTIVATED, data={"skill": skill.name, "tools": skill.tools, "description": skill.description}
+                )
+            except KeyError as e:
+                em.emit(SKILL_ACTIVATED, data={"skipped": True, "reason": str(e)[:100]})
         em.emit(RUN_STARTED, data={"task": task, "agent": self.agent_name, "tools": self._tool_names(cfg)})
+        if skill:
+            # Skill：工具白名单（与 allowlist 取交集）+ 方法论提示
+            if skill.tools:
+                cfg.tool_allowlist = (
+                    set(skill.tools) if not cfg.tool_allowlist else (set(cfg.tool_allowlist) & set(skill.tools))
+                )
+            if skill.prompt:
+                insert_at = sum(1 for m in state.messages if m.get("role") == "system")
+                state.messages.insert(insert_at, {"role": "system", "content": f"[技能：{skill.name}]\n{skill.prompt}"})
         if self.memory is not None:
             recalled = self.memory.recall(task, top_k=3)
             prompt = recall_prompt(recalled)
