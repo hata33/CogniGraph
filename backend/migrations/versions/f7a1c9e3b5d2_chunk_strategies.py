@@ -4,6 +4,7 @@ Revision ID: f7a1c9e3b5d2
 Revises: e5b9c3d8a1f7
 Create Date: 2026-12-25
 """
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -20,7 +21,9 @@ def upgrade() -> None:
     op.create_index("ix_document_chunks_parent_id", "document_chunks", ["parent_id"])
     # FK 用独立 batch 约束步骤（SQLite 不支持 ALTER ADD CONSTRAINT）
     with op.batch_alter_table("document_chunks") as batch:
-        batch.create_foreign_key("fk_document_chunks_parent_id", "document_chunks", ["parent_id"], ["id"], ondelete="CASCADE")
+        batch.create_foreign_key(
+            "fk_document_chunks_parent_id", "document_chunks", ["parent_id"], ["id"], ondelete="CASCADE"
+        )
 
 
 def downgrade() -> None:
