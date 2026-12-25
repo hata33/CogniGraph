@@ -354,3 +354,33 @@ export interface VersionDetail {
   constraints: unknown[]
   instances: unknown[]
 }
+
+
+// ---- RAG Playground（V0.3） ----
+
+export interface RagHit {
+  chunk_id: number
+  document_id: number
+  filename: string
+  content: string
+  score: number
+  page_start: number | null
+  page_end: number | null
+  sources: string[]
+  rank_scores: Record<string, number>
+  has_parent?: boolean
+}
+
+export interface RagSearchResult {
+  query: string
+  hits: RagHit[]
+  trace: { query: string; rewritten: string[]; mode: string; bm25_candidates: number; vector_candidates: number; fused: number; reranked: boolean; returned: number }
+  context?: string
+  citations?: Record<string, unknown>[]
+}
+
+export interface RagCompareResult {
+  query: string
+  results: Record<string, { hits: RagHit[]; trace: Record<string, unknown> }>
+  overlap: Record<string, number>
+}

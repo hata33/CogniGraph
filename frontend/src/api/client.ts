@@ -24,6 +24,8 @@ import type {
   RuleDetail,
   RunStateSnapshot,
   ValidationIssue,
+  RagCompareResult,
+  RagSearchResult,
   VersionDetail,
 } from '../types'
 
@@ -203,4 +205,17 @@ export const ontologyApi = {
     request<{ evidence: EvidenceInfo[] }>(`/api/ontology/evidence${status ? `?status=${status}` : ''}`),
   reviewEvidence: (id: number, status: 'accepted' | 'rejected', by: string) =>
     request<EvidenceInfo>(`/api/ontology/evidence/${id}/review`, json({ status, reviewed_by: by })),
+}
+
+
+// ---- RAG Engine ----
+
+export const ragApi = {
+  build: (force: boolean) => request<{ name: string; embedder: string; chunks: number }>('/api/rag/index/build', json({ force })),
+  indexes: () =>
+    request<{ indexes: { name: string; embedder: string; chunk_count: number; built_at: string | null; build_ms: number }[] }>(
+      '/api/rag/index',
+    ),
+  search: (body: { query: string; mode?: string; top_k?: number }) => request<RagSearchResult>('/api/rag/search', json(body)),
+  compare: (body: { query: string; top_k?: number }) => request<RagCompareResult>('/api/rag/compare', json(body)),
 }

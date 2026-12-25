@@ -9,6 +9,7 @@ import EvaluationLab from './pages/EvaluationLab'
 import KnowledgeHub from './pages/KnowledgeHub'
 import ModelPlayground from './pages/ModelPlayground'
 import OntologyStudio from './pages/OntologyStudio'
+import RagPlayground from './pages/RagPlayground'
 
 export default function App() {
   return (
@@ -23,6 +24,7 @@ export default function App() {
               <Route path="debugger" element={<AgentDebugger />} />
               <Route path="eval" element={<EvaluationLab />} />
               <Route path="ontology" element={<OntologyStudio />} />
+              <Route path="rag" element={<RagPlayground />} />
             </Route>
           </Routes>
         </BrowserRouter>

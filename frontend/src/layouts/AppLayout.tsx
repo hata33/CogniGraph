@@ -1,12 +1,12 @@
-import { ApartmentOutlined, AppstoreOutlined, BugOutlined, CloudUploadOutlined, BarChartOutlined, ExperimentOutlined } from '@ant-design/icons'
-import { Alert, Badge, Layout, Menu, Tag, Typography, theme } from 'antd'
+import { ApartmentOutlined, AppstoreOutlined, BarChartOutlined, BugOutlined, CloudUploadOutlined, ExperimentOutlined, SearchOutlined } from '@ant-design/icons'
+import { Alert, Layout, Menu, Typography, theme } from 'antd'
 import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 
 import { useAppStore } from '../stores/useAppStore'
 
 // 后续阶段的模块：先占位，点击提示「规划中」
-const PLANNED = ['RAG Engine']
+
 
 export default function AppLayout() {
   const {
@@ -66,17 +66,14 @@ export default function AppLayout() {
               label: <NavLink to="/eval">Evaluation Lab</NavLink>,
             },
             {
+              key: '/rag',
+              icon: <SearchOutlined />,
+              label: <NavLink to="/rag">RAG Playground</NavLink>,
+            },
+            {
               type: 'divider',
             },
-            ...PLANNED.map((name) => ({
-              key: `planned-${name}`,
-              icon: <Badge status="default" />,
-              label: (
-                <Typography.Text type="secondary">
-                  {name} <Tag style={{ marginLeft: 6 }}>规划中</Tag>
-                </Typography.Text>
-              ),
-            })),
+
           ]}
         />
       </Layout.Sider>

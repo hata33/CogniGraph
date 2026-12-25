@@ -33,7 +33,7 @@ CogniGraph 要回答的问题：
 
 ```
 backend/    FastAPI · app/llm（Gateway）· app/documents（解析、切分）· app/ontology（元模型、校验器、规则引擎）· app/agent（Runtime，V0.2 开发中）· Alembic · 测试
-frontend/   React 19 + TypeScript + Ant Design · 总览 / 知识资产 / LLM Gateway / Agent Debugger / Ontology Studio / Evaluation Lab
+frontend/   React 19 + TS + AntD · 总览 / 知识资产 / LLM Gateway / Agent Debugger / Ontology Studio / Evaluation Lab / RAG Playground
 deploy/     Docker Compose、Nginx、Dockerfile
 docs/       10-platform-vision 为最高定位；模块设计在 docs/modules/
 ```
