@@ -324,7 +324,7 @@ def test_runtime_evidence_attached(registry):
     gw = FakeGateway([{"content": "基于证据回答"}])
     sink = InMemorySink()
     rt = AgentRuntime(gw, registry, sink=sink, checkpoint=InMemoryCheckpointStore(), evidence_provider=provider)
-    r = rt.run("A 企业有什么风险")
+    rt.run("A 企业有什么风险")
     ev = sink.of_type("evidence_attached")
     assert len(ev) == 1 and ev[0].data["count"] == 1 and ev[0].data["sources"] == ["制度.pdf"]
     # 证据段插入 system 区
