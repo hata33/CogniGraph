@@ -43,10 +43,14 @@ def run(case_input) -> TargetOutput(output, trace, latency_ms, error)
 | `semantic_similarity` | Hashing 余弦 baseline，阈值判定 | cos ≥ threshold |
 | `trajectory` | Agent 轨迹：expected_tools 全命中、forbidden 不出现、轮次不超限 | 全部满足 |
 | `composite` | 子评估器加权平均；passed = 子评估器全过 | 全过 |
+| `ranking` | RAG 排序指标：recall / precision / mrr / hit_rate，@k 截断 | recall / hit_rate ≥1.0 通过；precision / mrr 不判定 |
+| `llm_judge` | 模型裁判 0~1 分（criteria 评分标准，json_mode 输出 score+reason） | ≥0.5 通过；无模型时跳过（passed=None）不计失败 |
 
 **重要教训（来自冒烟测试）**：`exact_match` 对 RAG 目标太严格——多命中一个 chunk 即失败。RAG 场景推荐 `rule_based`（检查期望 id 在输出里）或后续专门的 Recall@K 评估器。评估器可组合正是为了这种场景换评估器不换框架。
 
-**未做**：LLM-as-a-Judge（需模型调用与人工校准）、Human Evaluation（需界面）。注册表已留位。
+LLM-as-a-Judge 已实现基础版：`llm_judge` 评估器经 Gateway 调模型打分，理由随 Score.detail 落库供人工复核校准；无密钥环境自动跳过、不把实验判为失败。人工评分界面仍未做。
+
+**未做**：Human Evaluation 界面、NDCG、数据集版本管理。
 
 ## 4. 错误归因
 

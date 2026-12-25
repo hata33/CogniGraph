@@ -95,7 +95,7 @@ cd frontend && pnpm build && pnpm lint
 - [x] **V0.2 Agent Runtime**：自研 Loop、Tool Registry（schema 自动生成）、State、Guard（4 种）、Checkpoint、HITL 暂停/恢复、事件模型、内置本体工具（2026-12-24，待合并 main）
 - [x] **Context Engine 骨架**：token 估算、预算分配、工具筛选（all/allowlist/tags）、三级历史压缩、`context_assembled` 事件、Inspector 回放端点（2026-12-24）
 - [x] **Agent Debugger 前端**：Runs 列表 / 事件时间线（按迭代分组）/ Context Inspector / Checkpoint 回放 / HITL 审批恢复（2026-12-25）
-- [x] **Evaluation System 骨架**：6 种评估器、3 种 Target（RAG/Agent/Function）、错误归因、实验对比、合成数据集、`/api/eval`（2026-12-25）
+- [x] **Evaluation System 骨架**：8 种评估器（含 ranking 排序指标、llm_judge 模型裁判）、3 种 Target、错误归因、实验对比、合成数据集（2026-12-25）
 - [x] **V0.3 RAG Engine 骨架**：CJK bigram、Okapi BM25（纯 Python）、Hashing / API Embedder、RRF、三模式对照 API、索引持久化、`search_knowledge` Agent 工具（2026-12-24）
 - [ ] V0.3 剩余：语义 chunking、LLM Query Rewrite、BGE Reranker、真 embedding 实测
 - [ ] V0.4 Ontology Engine：自动解析、Agent 语义增强（后端已有）

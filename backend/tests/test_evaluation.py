@@ -104,7 +104,7 @@ def test_composite_weights():
 
 def test_unknown_evaluator():
     with pytest.raises(ValueError, match="unknown evaluator"):
-        create_evaluator("llm_judge")
+        create_evaluator("human_review")
 
 
 # ---------- Targets ----------
@@ -430,3 +430,35 @@ def test_eval_api_validations(client):
         ).status_code
         == 422
     )
+
+
+def test_rag_experiment_with_ranking_evaluator(db, gateway):
+    """端到端：合成数据集 × RagTarget × ranking 评估器（Recall@2 / MRR）。"""
+    from app.rag.indexer import Indexer
+    from app.rag.vector import HashingEmbedder
+    from app.evaluation.schemas import EvaluatorSpec as ES
+
+    d1 = gateway  # noqa: F841 — fixture 顺序保证 gateway 可用
+    ingest(db, gateway, "投资企业资产负债率超过75%应预警。".encode(), "制度.md")
+    ingest(db, gateway, "AI Agent 上下文工程与记忆管理。".encode(), "技术.md")
+    Indexer(db, embedder=HashingEmbedder(dim=64), name="default").build()
+
+    ds = svc.synthesize_rag_dataset(db, n=5)
+    cfg = ExperimentConfig(
+        target_type="rag",
+        target_config={"mode": "hybrid", "top_k": 2},
+        evaluators=[
+            ES(type="ranking", params={"metric": "recall", "k": 2}),
+            ES(type="ranking", params={"metric": "mrr"}),
+        ],
+    )
+    out = svc.run_and_save(db, ds["dataset_id"], cfg, label="rank-test")
+    s = out["summary"]
+    assert s["n_cases"] == len(ds["cases"])
+    assert set(s["per_evaluator"]) == {"ranking"}
+    # 合成集的 query 取自文档本身，recall@2 至少命中一半
+    assert s["per_evaluator"]["ranking"] >= 0.5
+    detail = svc.get_experiment(db, out["experiment_id"])
+    scores = detail["result"]["case_results"][0]["scores"]
+    assert {sc["evaluator"] for sc in scores} == {"ranking"}
+    assert any(sc["detail"].get("metric") in ("recall", "mrr") for sc in scores)

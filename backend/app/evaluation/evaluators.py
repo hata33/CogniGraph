@@ -10,7 +10,7 @@ Runner 与存储层不改（这也是"可独立运行"的一部分：评估器�
 - semantic_similarity：HashingEmbedder 余弦。baseline 性质——真语义相似度留给 LLM-judge / embedding API
 - trajectory：检查 Agent 执行轨迹（期望工具序列、禁止工具、最大轮次），从 CaseResult.trace 取
 - composite：多个子评估器加权
-LLM-as-a-Judge / Human 不在本版：需要模型调用或人工流程，接口留好。
+LLM-as-a-Judge 与排序指标见 ranking_judge.py（ranking / llm_judge）。
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from app.evaluation.ranking_judge import LLMJudgeEvaluator, RankingEvaluator
 from app.evaluation.schemas import Case, Score
 from app.rag.vector import HashingEmbedder, cosine
 
@@ -207,6 +208,8 @@ def create_evaluator(type_: str, params: dict[str, Any] | None = None) -> Evalua
         "semantic_similarity": SemanticSimilarityEvaluator,
         "trajectory": TrajectoryEvaluator,
         "composite": CompositeEvaluator,
+        "ranking": RankingEvaluator,
+        "llm_judge": LLMJudgeEvaluator,
     }
     cls = factories.get(type_)
     if not cls:
@@ -222,4 +225,6 @@ def available_evaluators() -> list[dict[str, Any]]:
         {"type": "semantic_similarity", "desc": "Hashing 余弦 baseline"},
         {"type": "trajectory", "desc": "Agent 工具轨迹检查"},
         {"type": "composite", "desc": "加权组合"},
+        {"type": "ranking", "desc": "RAG 排序指标：recall / precision / mrr / hit_rate @k"},
+        {"type": "llm_judge", "desc": "模型裁判 0~1 分（无模型时跳过不计失败；需人工复核校准）"},
     ]
