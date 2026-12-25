@@ -19,7 +19,7 @@ from app.evaluation.schemas import Case, Score
 
 @dataclass
 class RankingEvaluator:
-    """params: metric = recall | precision | mrr | hit_rate; k = 截断位置（默认取整个输出）。"""
+    """params: metric = recall | precision | mrr | hit_rate | ndcg; k = 截断位置（默认取整个输出）。"""
 
     type: str = "ranking"
     metric: str = "recall"
@@ -49,6 +49,14 @@ class RankingEvaluator:
                     break
         elif self.metric == "hit_rate":
             value = 1.0 if expected & set(ranked) else 0.0
+        elif self.metric == "ndcg":
+            # 二元相关性的 NDCG@k
+            import math
+
+            dcg = sum(1.0 / math.log2(i + 2) for i, d in enumerate(ranked) if d in expected)
+            ideal_hits = min(len(expected), len(ranked))
+            idcg = sum(1.0 / math.log2(i + 2) for i in range(ideal_hits))
+            value = dcg / idcg if idcg else 0.0
         else:
             return Score(self.type, 0.0, {"error": f"unknown metric: {self.metric}"}, passed=False)
 

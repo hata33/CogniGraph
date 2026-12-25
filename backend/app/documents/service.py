@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.documents.chunker import chunk_document
+from app.documents.chunker import chunk_document, chunk_parent_child, chunk_semantic
 from app.documents.classify import classify_document
 from app.documents.parser import detect_type, parse_file
 from app.llm.gateway import LLMGateway
@@ -45,7 +45,12 @@ def delete_document(db: Session, doc: Document) -> None:
     db.commit()
 
 
-def ingest(db: Session, gateway: LLMGateway, data: bytes, filename: str) -> Document:
+CHUNK_STRATEGIES = ("window", "semantic", "parent_child")
+
+
+def ingest(db: Session, gateway: LLMGateway, data: bytes, filename: str, *, chunk_strategy: str = "window") -> Document:
+    if chunk_strategy not in CHUNK_STRATEGIES:
+        raise ValueError(f"unknown chunk strategy: {chunk_strategy}. available: {CHUNK_STRATEGIES}")
     file_type = detect_type(filename)
     stored, path = _save_upload(data, filename)
     doc = Document(filename=filename, file_type=file_type, file_size=len(data), storage_path=path, status="uploaded")
@@ -64,18 +69,27 @@ def ingest(db: Session, gateway: LLMGateway, data: bytes, filename: str) -> Docu
     doc.status = "parsed"
     db.commit()
 
-    chunks = chunk_document(parsed)
-    for c in chunks:
-        db.add(
-            DocumentChunk(
-                document_id=doc.id,
-                seq=c.seq,
-                content=c.content,
-                char_count=c.char_count,
-                page_start=c.page_start,
-                page_end=c.page_end,
-            )
-        )
+    if chunk_strategy == "semantic":
+        chunks = chunk_semantic(parsed)
+    elif chunk_strategy == "parent_child":
+        chunks = chunk_parent_child(parsed)
+    else:
+        chunks = chunk_document(parsed)
+
+    if chunk_strategy == "parent_child":
+        # 两段入库：先 parent 回填 id，再 child 挂 parent_id
+        # index_to_id 键 = chunks 列表中的下标（与 chunker 的 parent_index 对齐）
+        index_to_id: dict[int, int] = {}
+        for i, c in enumerate(chunks):
+            if c.kind == "parent":
+                index_to_id[i] = _add_chunk(db, doc.id, c).id
+        for c in chunks:
+            if c.kind == "child":
+                row = _add_chunk(db, doc.id, c)
+                row.parent_id = index_to_id[c.parent_index]
+    else:
+        for c in chunks:
+            _add_chunk(db, doc.id, c)
     doc.status = "chunked"
     db.commit()
 
@@ -88,6 +102,21 @@ def ingest(db: Session, gateway: LLMGateway, data: bytes, filename: str) -> Docu
         doc.status = "indexed"
     db.commit()
     return doc
+
+
+def _add_chunk(db: Session, document_id: int, c) -> DocumentChunk:
+    row = DocumentChunk(
+        document_id=document_id,
+        seq=c.seq,
+        content=c.content,
+        char_count=c.char_count,
+        page_start=c.page_start,
+        page_end=c.page_end,
+        chunk_kind=c.kind,
+    )
+    db.add(row)
+    db.commit()
+    return row
 
 
 def _fail(db: Session, doc: Document, message: str) -> Document:
@@ -116,7 +145,14 @@ def to_dict(doc: Document, with_chunks: bool = False) -> dict[str, Any]:
     }
     if with_chunks:
         d["chunks"] = [
-            {"seq": c.seq, "content": c.content, "page_start": c.page_start, "page_end": c.page_end}
+            {
+                "seq": c.seq,
+                "content": c.content,
+                "page_start": c.page_start,
+                "page_end": c.page_end,
+                "chunk_kind": c.chunk_kind,
+                "parent_id": c.parent_id,
+            }
             for c in sorted(doc.chunks, key=lambda c: c.seq)
         ]
     return d

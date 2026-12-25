@@ -88,7 +88,7 @@ Agent 工具：`search_knowledge(query, top_k, category)` 返回 context + citat
 **做**：分词、BM25、Hashing / API embedder、向量检索、RRF、三模式检索、元数据过滤、非 LLM reranker（短语加分 + 长度惩罚）、索引持久化与增量、Agent 工具、API。
 
 **不做**（后续）：
-- 语义 chunking / 父子分块（现在用阶段 1 的固定切分）
+- ~~语义 chunking / 父子分块~~ 已实现（2026-12-25）：`chunk_semantic`（相邻句嵌入相似度断开）与 `chunk_parent_child`（child 命中、parent 拼上下文，`Hit.parent_content` / `build_context` 已接入）；上传 API `chunk_strategy` 参数三选
 - LLM Query Rewrite / Multi-Query（钩子已留）
 - 真 Reranker（BGE cross-encoder）
 - GraphRAG（需要图投影，阶段 5）

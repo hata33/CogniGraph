@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,7 @@ def list_all(status: str | None = None, category: str | None = None, db: Session
 @router.post("", status_code=201)
 async def upload(
     file: UploadFile = File(...),
+    chunk_strategy: str = Form("window"),
     db: Session = Depends(get_db),
     gateway: LLMGateway = Depends(get_gateway),
 ):
@@ -28,7 +29,7 @@ async def upload(
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "file too large (max 50MB)")
     try:
-        doc = ingest(db, gateway, data, file.filename or "unnamed")
+        doc = ingest(db, gateway, data, file.filename or "unnamed", chunk_strategy=chunk_strategy)
     except UnsupportedFileType as e:
         raise HTTPException(415, str(e)) from e
     return to_dict(doc)
@@ -53,6 +54,7 @@ def remove(doc_id: int, db: Session = Depends(get_db)):
 class TextIn(BaseModel):
     filename: str
     content: str
+    chunk_strategy: str = "window"
 
 
 @router.post("/text", status_code=201)
@@ -60,7 +62,7 @@ async def upload_text(body: TextIn, db: Session = Depends(get_db), gateway: LLMG
     """直接粘贴 Markdown / 纯文本入库。"""
     filename = body.filename if "." in body.filename else f"{body.filename}.md"
     try:
-        doc = ingest(db, gateway, body.content.encode("utf-8"), filename)
+        doc = ingest(db, gateway, body.content.encode("utf-8"), filename, chunk_strategy=body.chunk_strategy)
     except UnsupportedFileType as e:
         raise HTTPException(415, str(e)) from e
     return to_dict(doc)

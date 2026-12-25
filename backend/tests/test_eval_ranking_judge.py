@@ -45,7 +45,7 @@ def test_ranking_edge_cases():
     assert "no expected" in ev.score(Case(id="c", input="q", expected=None), [1]).detail["error"]
     assert (
         "unknown metric"
-        in create_evaluator("ranking", {"metric": "ndcg"})
+        in create_evaluator("ranking", {"metric": "bogus"})
         .score(Case(id="c", input="q", expected=[1]), [1])
         .detail["error"]
     )
@@ -105,3 +105,18 @@ def test_llm_judge_in_registry_and_catalog():
     types = {e["type"] for e in available_evaluators()}
     assert {"ranking", "llm_judge"} <= types
     assert create_evaluator("ranking", {"metric": "mrr"}) is not None
+
+
+def test_ndcg_binary():
+    ev = create_evaluator("ranking", {"metric": "ndcg", "k": 5})
+    case = Case(id="c", input="q", expected=[1, 2])
+    # 完美排序
+    assert ev.score(case, [1, 2, 9, 8]).value == pytest.approx(1.0)
+    # 相关的排后面 → 低于 1
+    late = ev.score(case, [9, 8, 1, 2]).value
+    assert 0.4 < late < 0.75
+    # 无相关
+    assert ev.score(case, [9, 8]).value == 0.0
+    # IDCG 截断：expected 多于 ranked 长度
+    one = create_evaluator("ranking", {"metric": "ndcg"}).score(Case(id="c", input="q", expected=[1, 2]), [1])
+    assert one.value == pytest.approx(1.0)

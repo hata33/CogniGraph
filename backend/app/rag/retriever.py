@@ -43,6 +43,7 @@ class ChunkMeta:
     page_end: int | None = None
     doc_title: str | None = None
     category: str | None = None
+    parent_content: str | None = None  # 父子分块：child 命中 → parent 上下文
 
     def passes(self, cfg: RetrievalConfig) -> bool:
         if cfg.category and self.category != cfg.category:
@@ -143,6 +144,7 @@ class Retriever:
                     category=m.category,
                     sources=sources,
                     rank_scores=scores.get(key, {}),
+                    parent_content=m.parent_content,
                 )
             )
         if cfg.reranker:

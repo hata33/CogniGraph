@@ -57,7 +57,19 @@ class Indexer:
         q = self.db.query(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id)
         if document_ids:
             q = q.filter(DocumentChunk.document_id.in_(document_ids))
-        for c in q.order_by(DocumentChunk.document_id, DocumentChunk.seq).all():
+        # child 命中 → 用 parent 内容拼上下文（父子分块：检索精确，上下文完整）
+        base = self.db.query(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id)
+        parents: dict[int, str] = {
+            row.id: row.content
+            for row in base.with_entities(DocumentChunk.id, DocumentChunk.content)
+            .filter(DocumentChunk.chunk_kind == "parent")
+            .all()
+        }
+        for c in (
+            q.filter(DocumentChunk.chunk_kind.in_(("window", "semantic", "child")))
+            .order_by(DocumentChunk.document_id, DocumentChunk.seq)
+            .all()
+        ):
             d = c.document
             yield ChunkMeta(
                 id=c.id,
@@ -68,6 +80,7 @@ class Indexer:
                 page_end=c.page_end,
                 doc_title=d.title,
                 category=d.category,
+                parent_content=parents.get(c.parent_id) if c.parent_id else None,
             )
 
     # ---------- 构建 / 增量 ----------

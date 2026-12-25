@@ -9,7 +9,7 @@
 | 表 | 用途 | 关键字段 |
 | --- | --- | --- |
 | `documents` | 入库的原始文档 | filename、file_type、status、text（解析后全文）、category、tags、error |
-| `document_chunks` | 切分结果 | document_id、seq、content、page_start、page_end |
+| `document_chunks` | 切分结果 | document_id、seq、content、page_start、page_end、chunk_kind（window/semantic/parent/child）、parent_id |
 | `llm_request_logs` | 每次 Gateway 调用 | task、requested_model、served_model、status、token 用量、latency_ms、attempt_trace |
 
 文档状态机：`uploaded → parsed → chunked → indexed`，任一步失败进入 `failed` 并记录 `error`。

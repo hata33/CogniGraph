@@ -45,6 +45,7 @@ class Hit:
     category: str | None = None
     sources: list[str] = field(default_factory=list)  # 哪几路召回了它：bm25 / vector
     rank_scores: dict[str, float] = field(default_factory=dict)  # 各路原始分
+    parent_content: str | None = None  # 父子分块：拼上下文用 parent 而非 child
 
     def citation(self) -> dict[str, Any]:
         """答案引用用：最小必要的溯源信息。"""
@@ -68,6 +69,7 @@ class Hit:
             "page_end": self.page_end,
             "sources": self.sources,
             "rank_scores": {k: round(v, 4) for k, v in self.rank_scores.items()},
+            "has_parent": self.parent_content is not None,
         }
 
 
@@ -82,7 +84,9 @@ def build_context(hits: list[Hit], *, max_chars: int = 4000) -> tuple[str, list[
     citations: list[dict[str, Any]] = []
     used = 0
     for i, h in enumerate(hits, start=1):
-        block = f"[{i}] ({h.filename}{f' p.{h.page_start}' if h.page_start else ''}) {h.content}"
+        # 父子分块：引用标注 child 命中，正文给 parent（完整上下文）
+        body = h.parent_content or h.content
+        block = f"[{i}] ({h.filename}{f' p.{h.page_start}' if h.page_start else ''}) {body}"
         if used + len(block) > max_chars and parts:
             break
         parts.append(block)

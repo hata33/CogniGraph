@@ -45,6 +45,8 @@ class DocumentChunk(Base):
     char_count: Mapped[int] = mapped_column(Integer, default=0)
     page_start: Mapped[int | None] = mapped_column(Integer)
     page_end: Mapped[int | None] = mapped_column(Integer)
+    chunk_kind: Mapped[str] = mapped_column(String(16), default="window")  # window/semantic/parent/child
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("document_chunks.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     document: Mapped[Document] = relationship(back_populates="chunks")
