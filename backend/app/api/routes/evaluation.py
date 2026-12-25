@@ -44,6 +44,13 @@ class CompareIn(BaseModel):
     labels: list[str] = []
 
 
+class HumanReviewIn(BaseModel):
+    case_id: str
+    passed: bool
+    by: str = "reviewer"
+    note: str | None = None
+
+
 class SynthesizeIn(BaseModel):
     name: str = "synthetic-rag"
     n: int = Field(10, ge=1, le=50)
@@ -111,6 +118,15 @@ def run_experiment(body: ExperimentIn, db: Session = Depends(get_db)):
 @router.get("/experiments")
 def list_experiments(dataset_id: str | None = None, db: Session = Depends(get_db)):
     return {"experiments": svc.list_experiments(db, dataset_id)}
+
+
+@router.post("/experiments/{experiment_id}/human-review")
+def human_review(experiment_id: str, body: HumanReviewIn, db: Session = Depends(get_db)):
+    """人工复核单个 case 的判定。机器 pass_rate 不动，human_pass_rate 单独算。"""
+    try:
+        return svc.submit_human_review(db, experiment_id, body.case_id, passed=body.passed, by=body.by, note=body.note)
+    except svc.EvaluationError as e:
+        raise _err(e) from e
 
 
 @router.get("/experiments/{experiment_id}")

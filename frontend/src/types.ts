@@ -152,3 +152,205 @@ export interface RunStateSnapshot {
   usage: AgentUsage
   context_snapshots: Record<string, ContextSnapshot>
 }
+
+// ---- Evaluation Lab（V0.7） ----
+
+export interface EvalCase {
+  id: string
+  input: unknown
+  expected: unknown
+  tags?: string[]
+  metadata?: Record<string, unknown>
+}
+
+export interface EvalDataset {
+  dataset_id: string
+  name: string
+  kind: string
+  description: string
+  tags?: string[]
+  cases: EvalCase[]
+  case_count?: number
+  created_at?: string | null
+}
+
+export interface EvalScore {
+  evaluator: string
+  value: number
+  detail: Record<string, unknown>
+  passed: boolean | null
+}
+
+export interface CaseResult {
+  case_id: string
+  output: unknown
+  scores: EvalScore[]
+  passed: boolean
+  attribution: { category: string; reason: string; confidence: number } | null
+  latency_ms: number
+  error: string | null
+  human_passed?: boolean | null
+  human_by?: string
+  human_note?: string
+}
+
+export interface EvalExperimentSummary {
+  experiment_id: string
+  dataset_id: string
+  label: string
+  target_type: string
+  n_cases: number
+  pass_rate: number
+  mean_score: number
+  created_at: string
+}
+
+export interface EvalExperimentDetail extends EvalExperimentSummary {
+  config: Record<string, unknown>
+  result: {
+    n_cases: number
+    n_passed: number
+    pass_rate: number
+    mean_score: number
+    per_evaluator: Record<string, number>
+    per_tag: Record<string, { pass_rate: number; mean_score: number; n: number }>
+    attribution_counts: Record<string, number>
+    latency_p50_ms: number
+    latency_p95_ms: number
+    human_pass_rate?: number | null
+    human_reviewed?: number
+    case_results: CaseResult[]
+  }
+}
+
+export interface CompareRow {
+  label: string
+  experiment_id: string
+  pass_rate: number
+  mean_score: number
+  p95_ms: number
+  top_attribution: string
+  pass_rate_gap: number
+  mean_score_gap: number
+}
+
+export interface CompareResult {
+  rows: CompareRow[]
+  best: string
+  per_evaluator: Record<string, Record<string, number>>
+  n_experiments: number
+}
+
+export interface EvaluatorInfo {
+  type: string
+  desc: string
+}
+
+// ---- Ontology Studio（阶段 2） ----
+
+export interface OntologyInfo {
+  id: number
+  name: string
+  slug: string
+  description: string | null
+  domain: string | null
+  published_version_id: number | null
+  published_label: string | null
+  draft_version_id: number | null
+  draft_label: string | null
+}
+
+export interface OntologyVersion {
+  id: number
+  ontology_id: number
+  version_label: string
+  status: 'draft' | 'published' | 'archived'
+  parent_version_id: number | null
+  counts?: { concepts: number; relations: number; rules: number; capabilities: number; instances: number }
+}
+
+export interface OntologyAttribute {
+  id: number
+  slug: string
+  name: string
+  datatype: string
+  unit: string | null
+  required: boolean
+  enum_values: unknown[] | null
+}
+
+export interface ConceptDetail {
+  id: number
+  slug: string
+  name: string
+  kind: string
+  description: string | null
+  parent_id: number | null
+  attributes: OntologyAttribute[]
+  terms: { id: number; term: string; kind: string; scope_note: string | null }[]
+}
+
+export interface RelationDetail {
+  id: number
+  slug: string
+  name: string
+  kind: string
+  domain_id: number | null
+  range_id: number | null
+  confidence: number | null
+  min_cardinality: number
+  max_cardinality: number | null
+}
+
+export interface RuleDetail {
+  id: number
+  slug: string
+  code: string
+  name: string
+  when: Record<string, unknown>
+  then: Record<string, unknown>
+  scope: Record<string, unknown>
+  priority: number
+  enabled: boolean
+}
+
+export interface CapabilityDetail {
+  id: number
+  slug: string
+  name: string
+  description: string | null
+  steps: { id: string; uses: string; with?: Record<string, unknown> }[]
+  depends_on_rules: string[]
+}
+
+export interface EvidenceInfo {
+  id: number
+  document_id: number | null
+  page_number: number | null
+  source_text: string
+  extraction_method: string
+  confidence: number | null
+  review_status: string
+}
+
+export interface ValidationIssue {
+  code: string
+  message: string
+  path: string
+  severity: string
+}
+
+
+export interface VersionDetail {
+  id: number
+  ontology_id: number
+  version_label: string
+  status: string
+  counts?: Record<string, number>
+  concepts: ConceptDetail[]
+  relations: RelationDetail[]
+  rules: RuleDetail[]
+  capabilities: CapabilityDetail[]
+  constraints: unknown[]
+  instances: unknown[]
+}

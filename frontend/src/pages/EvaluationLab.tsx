@@ -1,0 +1,355 @@
+/**
+ * Evaluation Lab（独立评估工作台）
+ *
+ * 数据集（创建 / 合成 / 删除）→ 运行实验（RAG 三模式对照）→ 结果详情（含归因与人工复核）→ 实验对比
+ */
+
+import { CheckOutlined, CloseOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons'
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  Empty,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Radio,
+  Select,
+  Space,
+  Statistic,
+  Table,
+  Tabs,
+  Tag,
+  Typography,
+} from 'antd'
+import { useCallback, useEffect, useState } from 'react'
+
+import { evalApi, errorText } from '../api/client'
+import type {
+  CaseResult,
+  CompareResult,
+  EvalDataset,
+  EvalExperimentDetail,
+  EvalExperimentSummary,
+  EvaluatorInfo,
+} from '../types'
+
+const ATTR_COLORS: Record<string, string> = {
+  none: 'green',
+  no_retrieval: 'red',
+  low_rank: 'orange',
+  bad_args: 'volcano',
+  budget: 'purple',
+  model_error: 'default',
+  target_error: 'red',
+  unknown: 'default',
+}
+
+export default function EvaluationLab() {
+  const [error, setError] = useState<string | null>(null)
+  const [datasets, setDatasets] = useState<EvalDataset[]>([])
+  const [experiments, setExperiments] = useState<EvalExperimentSummary[]>([])
+  const [evaluators, setEvaluators] = useState<EvaluatorInfo[]>([])
+  const [busy, setBusy] = useState(false)
+
+  // 运行表单
+  const [runDataset, setRunDataset] = useState<string | undefined>()
+  const [runLabel, setRunLabel] = useState('')
+  const [mode, setMode] = useState('hybrid')
+  const [topK, setTopK] = useState(3)
+  const [metric, setMetric] = useState('recall')
+  const [useJudge, setUseJudge] = useState(false)
+
+  // 详情 / 对比
+  const [detail, setDetail] = useState<EvalExperimentDetail | null>(null)
+  const [compareSel, setCompareSel] = useState<string[]>([])
+  const [compare, setCompare] = useState<CompareResult | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const [ds, ex, ev] = await Promise.all([evalApi.datasets(), evalApi.experiments(), evalApi.evaluators()])
+      setDatasets(ds.datasets)
+      setExperiments(ex.experiments)
+      setEvaluators(ev.evaluators)
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const wrap = useCallback(
+    async (fn: () => Promise<void>) => {
+      setBusy(true)
+      setError(null)
+      try {
+        await fn()
+      } catch (e) {
+        setError(errorText(e))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [],
+  )
+
+  const run = () =>
+    wrap(async () => {
+      if (!runDataset) return
+      const evaluators: { type: string; params?: Record<string, unknown> }[] = [{ type: 'ranking', params: { metric, k: topK } }]
+      if (useJudge) evaluators.push({ type: 'llm_judge', params: { criteria: '回答是否正确且完整' } })
+      const r = await evalApi.runExperiment({
+        dataset_id: runDataset,
+        label: runLabel || `${mode}@${new Date().toISOString().slice(5, 16)}`,
+        target_type: 'rag',
+        target_config: { mode, top_k: topK },
+        evaluators,
+      })
+      setRunLabel('')
+      await load()
+      setDetail(await evalApi.experiment(r.experiment_id))
+    })
+
+  const openDetail = (id: string) => wrap(async () => setDetail(await evalApi.experiment(id)))
+
+  const review = (caseId: string, passed: boolean) =>
+    wrap(async () => {
+      if (!detail) return
+      await evalApi.humanReview(detail.experiment_id, caseId, passed, 'lab')
+      setDetail(await evalApi.experiment(detail.experiment_id))
+    })
+
+  const doCompare = () =>
+    wrap(async () => setCompare(await evalApi.compare(compareSel, [])))
+
+  const datasetsTab = (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      <Space wrap>
+        <Button
+          icon={<PlusOutlined />}
+          loading={busy}
+          onClick={() =>
+            wrap(async () => {
+              const created = await evalApi.createDataset({
+                name: `manual-${Date.now()}`,
+                kind: 'rag',
+                cases: [{ id: 'c1', input: '资产负债率', expected: [1] }],
+              })
+              await load()
+              setRunDataset(created.dataset_id)
+            })
+          }
+        >
+          新建示例数据集
+        </Button>
+        <Button
+          icon={<RobotOutlined />}
+          loading={busy}
+          onClick={() => wrap(async () => {
+            await evalApi.synthesize(10)
+            await load()
+          })}
+        >
+          从知识库合成
+        </Button>
+        <Typography.Text type="secondary">
+          合成集从当前 RAG 索引生成：每个 chunk 抽关键词为 query、期望命中该 chunk。它是链路冒烟集，不是能力评测集。
+        </Typography.Text>
+      </Space>
+      <Table
+        rowKey="dataset_id"
+        size="small"
+        pagination={false}
+        dataSource={datasets}
+        columns={[
+          { title: '数据集', dataIndex: 'dataset_id', render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
+          { title: '名称', dataIndex: 'name' },
+          { title: '类型', dataIndex: 'kind', width: 90, render: (k: string) => <Tag>{k}</Tag> },
+          { title: 'Case 数', dataIndex: 'case_count', width: 80 },
+          {
+            title: '操作',
+            width: 120,
+            render: (_: unknown, r: EvalDataset) => (
+              <Popconfirm title="删除该数据集？" onConfirm={() => wrap(async () => { await evalApi.deleteDataset(r.dataset_id); await load() })}>
+                <Button size="small" danger type="link">删除</Button>
+              </Popconfirm>
+            ),
+          },
+        ]}
+        locale={{ emptyText: <Empty description="先合成或新建数据集" /> }}
+      />
+    </Space>
+  )
+
+  const runTab = (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      <Space wrap>
+        <Select
+          placeholder="选择数据集"
+          style={{ width: 220 }}
+          value={runDataset}
+          onChange={setRunDataset}
+          options={datasets.map((d) => ({ value: d.dataset_id, label: `${d.name} (${d.case_count ?? d.cases?.length ?? '?'} cases)` }))}
+        />
+        <Input placeholder="实验标签" value={runLabel} onChange={(e) => setRunLabel(e.target.value)} style={{ width: 180 }} />
+        <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} options={[
+          { value: 'bm25', label: 'BM25' },
+          { value: 'vector', label: '向量' },
+          { value: 'hybrid', label: 'Hybrid' },
+        ]} optionType="button" />
+        <span>top_k</span>
+        <InputNumber min={1} max={10} value={topK} onChange={(v) => setTopK(v ?? 3)} />
+        <Select value={metric} onChange={setMetric} style={{ width: 130 }} options={[
+          { value: 'recall', label: 'Recall@K' },
+          { value: 'mrr', label: 'MRR' },
+          { value: 'precision', label: 'Precision@K' },
+          { value: 'ndcg', label: 'NDCG@K' },
+        ]} />
+        <Radio.Group value={useJudge ? 'on' : 'off'} onChange={(e) => setUseJudge(e.target.value === 'on')} options={[
+          { value: 'off', label: '仅确定性' },
+          { value: 'on', label: '+LLM 裁判' },
+        ]} optionType="button" />
+        <Button type="primary" loading={busy} disabled={!runDataset} onClick={run}>
+          运行实验
+        </Button>
+      </Space>
+      <Table
+        rowKey="experiment_id"
+        size="small"
+        pagination={{ pageSize: 8 }}
+        dataSource={experiments}
+        rowSelection={{ selectedRowKeys: compareSel, onChange: (keys) => setCompareSel(keys as string[]), selections: true }}
+        onRow={(r) => ({ onClick: () => openDetail(r.experiment_id), style: { cursor: 'pointer' } })}
+        columns={[
+          { title: '实验', dataIndex: 'experiment_id', width: 140, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
+          { title: '标签', dataIndex: 'label' },
+          { title: '目标', dataIndex: 'target_type', width: 80, render: (t: string) => <Tag>{t}</Tag> },
+          {
+            title: '通过率',
+            dataIndex: 'pass_rate',
+            width: 90,
+            render: (v: number) => <Tag color={v >= 0.8 ? 'green' : v >= 0.5 ? 'orange' : 'red'}>{(v * 100).toFixed(1)}%</Tag>,
+          },
+          { title: '均分', dataIndex: 'mean_score', width: 80 },
+          { title: 'Case', dataIndex: 'n_cases', width: 60 },
+        ]}
+        locale={{ emptyText: <Empty description="运行一个实验后这里会出现记录" /> }}
+      />
+      <Typography.Text type="secondary">
+        可用评估器：{evaluators.map((e) => e.type).join(' · ') || '—'}
+      </Typography.Text>
+      {compareSel.length >= 2 && (
+        <Button type="primary" onClick={doCompare} loading={busy}>
+          对比选中 {compareSel.length} 个实验
+        </Button>
+      )}
+      {compare && (
+        <Card size="small" type="inner" title={`对比 · 最优：${compare.best}`}>
+          <Table
+            rowKey="experiment_id"
+            size="small"
+            pagination={false}
+            dataSource={compare.rows}
+            columns={[
+              { title: '标签', dataIndex: 'label' },
+              { title: '通过率', dataIndex: 'pass_rate', render: (v: number) => `${(v * 100).toFixed(1)}%` },
+              {
+                title: '差距',
+                dataIndex: 'pass_rate_gap',
+                render: (v: number) => (v === 0 ? <Tag color="green">最优</Tag> : <Tag color="orange">{(v * 100).toFixed(1)}%</Tag>),
+              },
+              { title: '均分', dataIndex: 'mean_score' },
+              { title: 'P95 延迟', dataIndex: 'p95_ms', render: (v: number) => `${v}ms` },
+              { title: '主要归因', dataIndex: 'top_attribution', render: (a: string) => <Tag color={ATTR_COLORS[a] ?? 'default'}>{a}</Tag> },
+            ]}
+          />
+        </Card>
+      )}
+    </Space>
+  )
+
+  return (
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+      <Typography.Title level={3} style={{ margin: 0 }}>
+        Evaluation Lab
+      </Typography.Title>
+      {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
+      <Tabs
+        items={[
+          { key: 'datasets', label: '数据集', children: datasetsTab },
+          { key: 'experiments', label: '实验与对比', children: runTab },
+        ]}
+      />
+
+      {/* ---- 实验详情抽屉（含归因与人工复核） ---- */}
+      <Modal
+        title={detail ? `实验 ${detail.experiment_id}` : ''}
+        open={detail != null}
+        onCancel={() => setDetail(null)}
+        footer={null}
+        width={900}
+      >
+        {detail && (
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            <Space size={24} wrap>
+              <Statistic title="通过率" value={(detail.result.pass_rate * 100).toFixed(1) + '%'} />
+              <Statistic title="均分" value={detail.result.mean_score.toFixed(3)} />
+              <Statistic title="P95" value={detail.result.latency_p95_ms} suffix="ms" />
+              {detail.result.human_reviewed != null && detail.result.human_reviewed > 0 && (
+                <Statistic title="人工复核通过率" value={((detail.result.human_pass_rate ?? 0) * 100).toFixed(0) + '%'} suffix={`(${detail.result.human_reviewed} 例)`} />
+              )}
+            </Space>
+            <Descriptions
+              size="small"
+              column={2}
+              items={[
+                { key: 'pe', label: '各评估器', children: Object.entries(detail.result.per_evaluator).map(([k, v]) => `${k}=${v.toFixed(3)}`).join('  ') || '—' },
+                { key: 'ac', label: '归因分布', children: Object.entries(detail.result.attribution_counts).map(([k, v]) => `${k}×${v}`).join('  ') || '—' },
+              ]}
+            />
+            <Table
+              rowKey="case_id"
+              size="small"
+              pagination={{ pageSize: 10 }}
+              dataSource={detail.result.case_results}
+              columns={[
+                { title: 'Case', dataIndex: 'case_id', width: 100 },
+                {
+                  title: '机器判定',
+                  dataIndex: 'passed',
+                  width: 100,
+                  render: (v: boolean) => <Tag color={v ? 'green' : 'red'}>{v ? '通过' : '失败'}</Tag>,
+                },
+                {
+                  title: '人工复核',
+                  width: 150,
+                  render: (_: unknown, r: CaseResult) =>
+                    r.human_passed == null ? (
+                      <Space size={4}>
+                        <Button size="small" icon={<CheckOutlined />} onClick={() => review(r.case_id, true)}>对</Button>
+                        <Button size="small" danger icon={<CloseOutlined />} onClick={() => review(r.case_id, false)}>错</Button>
+                      </Space>
+                    ) : (
+                      <Tag color={r.human_passed ? 'green' : 'red'}>{r.human_passed ? '人工：对' : '人工：错'}</Tag>
+                    ),
+                },
+                {
+                  title: '归因',
+                  width: 130,
+                  render: (_: unknown, r: CaseResult) =>
+                    r.attribution ? <Tag color={ATTR_COLORS[r.attribution.category] ?? 'default'}>{r.attribution.category}</Tag> : '—',
+                },
+                { title: '输出', dataIndex: 'output', ellipsis: true, render: (v: unknown) => <Typography.Text code style={{ fontSize: 12 }}>{JSON.stringify(v)?.slice(0, 60)}</Typography.Text> },
+              ]}
+            />
+            <Alert type="info" showIcon message="人工复核与机器判定并存：机器 pass_rate 不被覆盖，human_pass_rate 单独计算。模型裁判的 reason 在每个 case 的 scores 里，可对照复核。" />
+          </Space>
+        )}
+      </Modal>
+    </Space>
+  )
+}

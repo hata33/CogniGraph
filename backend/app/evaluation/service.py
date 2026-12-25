@@ -192,3 +192,40 @@ def synthesize_rag_dataset(db: Session, *, name: str = "synthetic-rag", n: int =
     return create_dataset(
         db, name=name, kind="rag", description=f"synthetic smoke set from {len(cases)} chunks", cases=cases
     )
+
+
+# ---------- Human 评审 ----------
+
+
+def submit_human_review(
+    db: Session, experiment_id: str, case_id: str, *, passed: bool, by: str, note: str | None = None
+) -> dict:
+    """人工复核：覆盖某 case 的判定。human_passed 与机器判定并存，对比时两者都展示。
+
+    写入实验结果的 case_results 对应项；聚合 pass_rate 不改动（机器口径），
+    human_pass_rate 单独计算存回顶层。
+    """
+    row = db.query(EvaluationExperiment).filter(EvaluationExperiment.experiment_id == experiment_id).first()
+    if not row:
+        raise EvaluationError("experiment not found", status=404)
+    result = dict(row.result)
+    cases = result.get("case_results") or []
+    target = next((c for c in cases if c.get("case_id") == case_id), None)
+    if not target:
+        raise EvaluationError(f"case not found: {case_id}", status=404)
+    target["human_passed"] = passed
+    target["human_by"] = by
+    target["human_note"] = note
+    human_n = sum(1 for c in cases if c.get("human_passed") is not None)
+    human_p = sum(1 for c in cases if c.get("human_passed") is True)
+    result["human_pass_rate"] = human_p / human_n if human_n else None
+    result["human_reviewed"] = human_n
+    row.result = result  # 整体赋值（JSON 列的 mutation 不会被追踪）
+    db.commit()
+    return {
+        "experiment_id": experiment_id,
+        "case_id": case_id,
+        "human_passed": passed,
+        "human_pass_rate": result.get("human_pass_rate"),
+        "human_reviewed": human_n,
+    }

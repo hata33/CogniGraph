@@ -6,12 +6,25 @@ import type {
   ChatMessage,
   ChatResult,
   CheckpointInfo,
+  CompareResult,
+  ConceptDetail,
   ContextSnapshot,
   DocDetail,
   DocSummary,
+  EvalDataset,
+  EvalExperimentDetail,
+  EvalExperimentSummary,
+  EvaluatorInfo,
+  EvidenceInfo,
   LLMLog,
   ModelInfo,
+  OntologyInfo,
+  OntologyVersion,
+  RelationDetail,
+  RuleDetail,
   RunStateSnapshot,
+  ValidationIssue,
+  VersionDetail,
 } from '../types'
 
 export class ApiError extends Error {
@@ -121,4 +134,73 @@ export const agentApi = {
 
 export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
+}
+
+
+// ---- Evaluation Lab ----
+
+export const evalApi = {
+  evaluators: () => request<{ evaluators: EvaluatorInfo[] }>('/api/eval/evaluators'),
+  datasets: () => request<{ datasets: EvalDataset[] }>('/api/eval/datasets'),
+  dataset: (id: string) => request<EvalDataset>(`/api/eval/datasets/${id}`),
+  createDataset: (body: { name: string; kind: string; description?: string; cases: unknown[] }) =>
+    request<EvalDataset>('/api/eval/datasets', json(body)),
+  deleteDataset: (id: string) => request<void>(`/api/eval/datasets/${id}`, { method: 'DELETE' }),
+  synthesize: (n: number) => request<EvalDataset>('/api/eval/datasets/synthesize', json({ name: `synthetic-${Date.now()}`, n })),
+  runExperiment: (body: {
+    dataset_id: string
+    label: string
+    target_type: string
+    target_config: Record<string, unknown>
+    evaluators: { type: string; params?: Record<string, unknown>; weight?: number }[]
+  }) => request<{ experiment_id: string; summary: EvalExperimentDetail['result']; label: string }>('/api/eval/experiments/run', json(body)),
+  experiments: (datasetId?: string) =>
+    request<{ experiments: EvalExperimentSummary[] }>(
+      `/api/eval/experiments${datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : ''}`,
+    ),
+  experiment: (id: string) => request<EvalExperimentDetail>(`/api/eval/experiments/${id}`),
+  compare: (experimentIds: string[], labels: string[]) =>
+    request<CompareResult>('/api/eval/compare', json({ experiment_ids: experimentIds, labels })),
+  humanReview: (experimentId: string, caseId: string, passed: boolean, by: string, note?: string) =>
+    request<{ human_pass_rate: number | null }>(
+      `/api/eval/experiments/${experimentId}/human-review`,
+      json({ case_id: caseId, passed, by, note }),
+    ),
+}
+
+// ---- Ontology Studio ----
+
+export const ontologyApi = {
+  ontologies: () => request<{ ontologies: OntologyInfo[] }>('/api/ontology/ontologies'),
+  createOntology: (body: { name: string; slug: string; description?: string; domain?: string }) =>
+    request<OntologyInfo>('/api/ontology/ontologies', json(body)),
+  versions: (ontologyId: number) =>
+    request<{ versions: OntologyVersion[] }>(`/api/ontology/ontologies/${ontologyId}/versions`),
+  deriveVersion: (ontologyId: number, notes?: string) =>
+    request<OntologyVersion>(`/api/ontology/ontologies/${ontologyId}/versions`, json({ notes })),
+  version: (versionId: number) => request<VersionDetail>(`/api/ontology/versions/${versionId}?full=true`),
+  publish: (versionId: number, by: string) =>
+    request<Record<string, unknown>>(`/api/ontology/versions/${versionId}/publish`, json({ published_by: by })),
+  validate: (versionId: number) =>
+    request<{ ok: boolean; issues: ValidationIssue[] }>(`/api/ontology/versions/${versionId}/validate`),
+  diff: (a: number, b: number) =>
+    request<{ added: Record<string, string[]>; removed: Record<string, string[]>; changed: Record<string, unknown> }>(
+      `/api/ontology/versions/${a}/diff/${b}`,
+    ),
+  createConcept: (versionId: number, body: { slug: string; name: string; kind?: string; description?: string }) =>
+    request<ConceptDetail>(`/api/ontology/versions/${versionId}/concepts`, json(body)),
+  deleteConcept: (versionId: number, conceptId: number) =>
+    request<void>(`/api/ontology/versions/${versionId}/concepts/${conceptId}`, { method: 'DELETE' }),
+  createRelation: (
+    versionId: number,
+    body: { slug: string; name: string; kind?: string; domain_id?: number | null; range_id?: number | null; confidence?: number | null },
+  ) => request<RelationDetail>(`/api/ontology/versions/${versionId}/relations`, json(body)),
+  createRule: (
+    versionId: number,
+    body: { slug: string; code: string; name: string; when: Record<string, unknown>; then: Record<string, unknown> },
+  ) => request<RuleDetail>(`/api/ontology/versions/${versionId}/rules`, json(body)),
+  evidence: (status?: string) =>
+    request<{ evidence: EvidenceInfo[] }>(`/api/ontology/evidence${status ? `?status=${status}` : ''}`),
+  reviewEvidence: (id: number, status: 'accepted' | 'rejected', by: string) =>
+    request<EvidenceInfo>(`/api/ontology/evidence/${id}/review`, json({ status, reviewed_by: by })),
 }

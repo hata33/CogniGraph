@@ -5,8 +5,10 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import AppLayout from './layouts/AppLayout'
 import Dashboard from './pages/Dashboard'
 import AgentDebugger from './pages/AgentDebugger'
+import EvaluationLab from './pages/EvaluationLab'
 import KnowledgeHub from './pages/KnowledgeHub'
 import ModelPlayground from './pages/ModelPlayground'
+import OntologyStudio from './pages/OntologyStudio'
 
 export default function App() {
   return (
@@ -19,6 +21,8 @@ export default function App() {
               <Route path="knowledge" element={<KnowledgeHub />} />
               <Route path="llm" element={<ModelPlayground />} />
               <Route path="debugger" element={<AgentDebugger />} />
+              <Route path="eval" element={<EvaluationLab />} />
+              <Route path="ontology" element={<OntologyStudio />} />
             </Route>
           </Routes>
         </BrowserRouter>

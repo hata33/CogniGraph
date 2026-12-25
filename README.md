@@ -33,7 +33,7 @@ CogniGraph 要回答的问题：
 
 ```
 backend/    FastAPI · app/llm（Gateway）· app/documents（解析、切分）· app/ontology（元模型、校验器、规则引擎）· app/agent（Runtime，V0.2 开发中）· Alembic · 测试
-frontend/   React 19 + TypeScript + Ant Design · 总览 / 知识资产 / LLM Gateway / Agent Debugger（Evaluation Lab 待做）
+frontend/   React 19 + TypeScript + Ant Design · 总览 / 知识资产 / LLM Gateway / Agent Debugger / Ontology Studio / Evaluation Lab
 deploy/     Docker Compose、Nginx、Dockerfile
 docs/       10-platform-vision 为最高定位；模块设计在 docs/modules/
 ```
@@ -95,7 +95,9 @@ cd frontend && pnpm build && pnpm lint
 - [x] **V0.2 Agent Runtime**：自研 Loop、Tool Registry（schema 自动生成）、State、Guard（4 种）、Checkpoint、HITL 暂停/恢复、事件模型、内置本体工具（2026-12-24，待合并 main）
 - [x] **Context Engine 骨架**：token 估算、预算分配、工具筛选（all/allowlist/tags）、三级历史压缩、`context_assembled` 事件、Inspector 回放端点（2026-12-24）
 - [x] **Agent Debugger 前端**：Runs 列表 / 事件时间线（按迭代分组）/ Context Inspector / Checkpoint 回放 / HITL 审批恢复（2026-12-25）
-- [x] **Evaluation System 骨架**：8 种评估器（含 ranking 排序指标、llm_judge 模型裁判）、3 种 Target、错误归因、实验对比、并行执行、合成数据集（2026-12-25）
+- [x] **Evaluation System 骨架**：8 种评估器（含 ranking、llm_judge、ndcg）、3 种 Target、错误归因、实验对比、并行执行、Human 人工复核接口（2026-12-25）
+- [x] **Evaluation Lab 页面**：数据集管理、实验运行（RAG 模式对照）、结果详情（归因 + 人工复核按钮）、多实验对比（2026-12-25）
+- [x] **Ontology Studio 页面**：版本治理（校验/发布/Diff）、概念树、关系、规则、能力、证据审核（2026-12-25）
 - [x] **V0.3 RAG Engine 骨架**：CJK bigram、Okapi BM25（纯 Python）、Hashing / API Embedder、RRF、三模式对照 API、索引持久化、`search_knowledge` Agent 工具（2026-12-24）
 - [ ] V0.3 剩余：语义 chunking、LLM Query Rewrite、BGE Reranker、真 embedding 实测
 - [ ] V0.4 Ontology Engine：自动解析、Agent 语义增强（后端已有）

@@ -48,11 +48,11 @@ def run(case_input) -> TargetOutput(output, trace, latency_ms, error)
 
 **重要教训（来自冒烟测试）**：`exact_match` 对 RAG 目标太严格——多命中一个 chunk 即失败。RAG 场景推荐 `rule_based`（检查期望 id 在输出里）或后续专门的 Recall@K 评估器。评估器可组合正是为了这种场景换评估器不换框架。
 
-LLM-as-a-Judge 已实现基础版：`llm_judge` 评估器经 Gateway 调模型打分，理由随 Score.detail 落库供人工复核校准；无密钥环境自动跳过、不把实验判为失败。人工评分界面仍未做。
+LLM-as-a-Judge 已实现基础版：`llm_judge` 评估器经 Gateway 调模型打分，理由随 Score.detail 落库供人工复核校准；无密钥环境自动跳过、不把实验判为失败。人工评分已提供 API 与 Evaluation Lab 界面按钮：human_passed 与机器判定并存，human_pass_rate 单独计算。
 
 并行执行：`ExperimentConfig.max_workers > 1` 时用线程池并发跑 case（agent 目标强制串行——有状态、DB 写入、HITL 暂停）；SQLAlchemy Session 非线程安全，每个 case 建独立 Session 与 Target，结果按数据集原始顺序返回。大负载改走 Celery Worker，Runner 接口不变。
 
-**未做**：Human Evaluation 界面、NDCG、数据集版本管理。
+**未做**：NDCG 已做（二元相关性）；剩余：数据集版本管理。
 
 ## 4. 错误归因
 

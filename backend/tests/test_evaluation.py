@@ -544,3 +544,25 @@ def test_agent_target_forced_serial(db):
     r = run_experiment(db, ds, cfg)
     assert r.pass_rate == 0.0
     assert all(c.attribution and c.attribution.category == "model_error" for c in r.case_results)
+
+
+def test_human_review(db, gateway):
+    _seed(db, gateway)
+    d = svc.create_dataset(db, name="hr", cases=[{"id": "c1", "input": "资产负债率", "expected": [1]}])
+    cfg = ExperimentConfig(
+        target_type="rag", target_config={"mode": "hybrid", "top_k": 2}, evaluators=[EvaluatorSpec(type="exact_match")]
+    )
+    out = svc.run_and_save(db, d["dataset_id"], cfg)
+    eid = out["experiment_id"]
+    before = svc.get_experiment(db, eid)["result"]
+    assert "human_pass_rate" not in before or before.get("human_pass_rate") is None
+    r = svc.submit_human_review(db, eid, "c1", passed=True, by="专家A", note="机器判错了，实际相关")
+    assert r["human_pass_rate"] == 1.0 and r["human_reviewed"] == 1
+    full = svc.get_experiment(db, eid)["result"]
+    case = next(c for c in full["case_results"] if c["case_id"] == "c1")
+    assert case["human_passed"] is True and case["human_by"] == "专家A"
+    assert full["pass_rate"] == before["pass_rate"]  # 机器口径不动
+    with pytest.raises(svc.EvaluationError):
+        svc.submit_human_review(db, eid, "c_nope", passed=True, by="x")
+    with pytest.raises(svc.EvaluationError):
+        svc.submit_human_review(db, "exp_nope", "c1", passed=True, by="x")
