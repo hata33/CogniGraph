@@ -32,9 +32,17 @@ def create_dataset(
     description: str = "",
     cases: list[dict],
     tags: list[str] | None = None,
+    parent_dataset_id: str | None = None,
 ) -> dict:
     if not cases:
         raise EvaluationError("dataset needs at least one case")
+    version = 1
+    if parent_dataset_id:
+        parent = db.query(EvaluationDataset).filter(EvaluationDataset.dataset_id == parent_dataset_id).first()
+        if not parent:
+            raise EvaluationError("parent dataset not found", status=404)
+        siblings = db.query(EvaluationDataset).filter(EvaluationDataset.parent_dataset_id == parent_dataset_id).count()
+        version = parent.version + 1 + siblings
     d = Dataset(
         id=f"ds_{uuid.uuid4().hex[:10]}",
         name=name,
@@ -44,13 +52,86 @@ def create_dataset(
         tags=tags or [],
     )
     row = EvaluationDataset(
-        dataset_id=d.id, name=name, description=description, kind=kind, data=d.to_dict(), case_count=len(d.cases)
+        dataset_id=d.id,
+        name=name,
+        description=description,
+        kind=kind,
+        data=d.to_dict(),
+        case_count=len(d.cases),
+        parent_dataset_id=parent_dataset_id,
+        version=version,
     )
     db.add(row)
     db.commit()
     out = d.to_dict()
     out["dataset_id"] = d.id  # API 消费方统一用 dataset_id 键
+    out["version"] = version
+    out["parent_dataset_id"] = parent_dataset_id
     return out
+
+
+def new_dataset_version(
+    db: Session, dataset_id: str, *, name: str | None = None, case_mutations: dict | None = None
+) -> dict:
+    """从现有数据集派生新版本（cases 复制，可整体替换）。实验按 dataset_id 引用，
+    旧版本的结果不受影响——这是"数据集版本管理"的核心保证。"""
+    src = db.query(EvaluationDataset).filter(EvaluationDataset.dataset_id == dataset_id).first()
+    if not src:
+        raise EvaluationError("dataset not found", status=404)
+    data = dict(src.data)
+    cases = case_mutations.get("cases") if case_mutations and "cases" in case_mutations else data["cases"]
+    return create_dataset(
+        db,
+        name=name or f"{src.name} v{src.version + 1}",
+        kind=src.kind,
+        description=src.description,
+        cases=cases,
+        tags=src.data.get("tags") or [],
+        parent_dataset_id=dataset_id,
+    )
+
+
+def dataset_lineage(db: Session, dataset_id: str) -> dict:
+    """版本谱系：根 → 各版本（含 case 数与关联实验数）。"""
+    row = db.query(EvaluationDataset).filter(EvaluationDataset.dataset_id == dataset_id).first()
+    if not row:
+        raise EvaluationError("dataset not found", status=404)
+    cur = row
+    while cur.parent_dataset_id:
+        cur = db.query(EvaluationDataset).filter(EvaluationDataset.dataset_id == cur.parent_dataset_id).first()
+        if not cur:
+            break
+    root_id = cur.dataset_id
+    # 收集全部后代（任意深度）：全表回溯，数据集数量小
+    members = [cur]
+    changed = True
+    while changed:
+        changed = False
+        for m in db.query(EvaluationDataset).all():
+            if m.dataset_id in {x.dataset_id for x in members}:
+                continue
+            if m.parent_dataset_id in {x.dataset_id for x in members}:
+                members.append(m)
+                changed = True
+    members.sort(key=lambda m: m.version)
+    from app.evaluation.models import EvaluationExperiment
+
+    exp_counts: dict[str, int] = {}
+    for e in db.query(EvaluationExperiment).all():
+        exp_counts[e.dataset_id] = exp_counts.get(e.dataset_id, 0) + 1
+    return {
+        "root": root_id,
+        "versions": [
+            {
+                "dataset_id": m.dataset_id,
+                "name": m.name,
+                "version": m.version,
+                "case_count": m.case_count,
+                "experiments": exp_counts.get(m.dataset_id, 0),
+            }
+            for m in members
+        ],
+    }
 
 
 def list_datasets(db: Session) -> list[dict]:

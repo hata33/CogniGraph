@@ -566,3 +566,46 @@ def test_human_review(db, gateway):
         svc.submit_human_review(db, eid, "c_nope", passed=True, by="x")
     with pytest.raises(svc.EvaluationError):
         svc.submit_human_review(db, "exp_nope", "c1", passed=True, by="x")
+
+
+def test_dataset_versioning(db, gateway):
+    d1 = svc.create_dataset(
+        db,
+        name="基础集",
+        kind="rag",
+        cases=[
+            {"id": "c1", "input": "资产负债率", "expected": [1]},
+            {"id": "c2", "input": "上下文", "expected": [2]},
+        ],
+    )
+    cfg = ExperimentConfig(
+        target_type="rag", target_config={"mode": "bm25", "top_k": 2}, evaluators=[EvaluatorSpec(type="exact_match")]
+    )
+    r1 = svc.run_and_save(db, d1["dataset_id"], cfg, label="v1")
+
+    # 派生 v2（cases 替换）
+    v2 = svc.new_dataset_version(
+        db, d1["dataset_id"], case_mutations={"cases": [{"id": "n1", "input": "新查询", "expected": [1]}]}
+    )
+    assert v2["parent_dataset_id"] == d1["dataset_id"] and v2["version"] >= 2
+    # 旧版本数据不变
+    old = svc.get_dataset(db, d1["dataset_id"])
+    assert len(old["cases"]) == 2
+    # 旧实验仍指向旧 dataset_id，结果完好
+    assert svc.get_experiment(db, r1["experiment_id"])["dataset_id"] == d1["dataset_id"]
+
+    # 谱系
+    lin = svc.dataset_lineage(db, d1["dataset_id"])
+    assert lin["root"] == d1["dataset_id"]
+    assert len(lin["versions"]) == 2
+    assert lin["versions"][0]["experiments"] == 1
+
+    # 孙版本
+    v3 = svc.new_dataset_version(db, v2["dataset_id"])
+    lin = svc.dataset_lineage(db, v3["dataset_id"])
+    assert lin["root"] == d1["dataset_id"] and len(lin["versions"]) == 3
+
+    with pytest.raises(svc.EvaluationError):
+        svc.new_dataset_version(db, "ds_nope")
+    with pytest.raises(svc.EvaluationError):
+        svc.dataset_lineage(db, "ds_nope")

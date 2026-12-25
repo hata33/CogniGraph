@@ -24,6 +24,8 @@ class EvaluationDataset(Base):
     kind: Mapped[str] = mapped_column(String(16), default="rag")
     data: Mapped[dict] = mapped_column(JSON)  # Dataset.to_dict() 全量（含 cases）
     case_count: Mapped[int] = mapped_column(Integer, default=0)
+    parent_dataset_id: Mapped[str | None] = mapped_column(String(32), index=True)  # 版本谱系
+    version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
