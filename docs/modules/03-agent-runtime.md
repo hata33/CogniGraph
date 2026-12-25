@@ -195,6 +195,15 @@ registry ──► [tools 筛选]   ─┘        │
 「平台能力可被外部复用」的落点。错误语义按规范：工具执行错误放 result.isError=true（工具级），
 未知方法才是协议错误 -32601。子进程端到端测试验证真实 stdio 交互。
 
+## 4.10 Multi-Agent（子任务委派）
+
+`app/agent/multi_agent.py`：`spawn_subtask` 工具把子任务交给受限子 Agent——
+- 子 Agent 只用 subtools 白名单内的工具（最小权限），独立 system（subtask_prompt）
+- 独立 scratchpad / 迭代预算（5 轮 / 2 万 token），防失控
+- 事件按 run_id 隔离，Observability 用委派树（parent run → sub run）展示
+
+与 Planning 的分工：Planning 拆"做什么"，spawn_subtask 解决"交给谁做"。
+
 ## 5. Checkpoint
 
 表 `agent_checkpoints(run_id, iteration, state JSON, created_at)`，联合主键 `(run_id, iteration)`。保留全部历史（便于回放"第 3 轮时 Agent 看到了什么"），不覆盖。

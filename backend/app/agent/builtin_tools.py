@@ -221,4 +221,13 @@ def default_registry(db: Session | None = None, version_id: int | None = None) -
 
         for t in make_memory_tools(db):
             reg.register(t)
+        # Multi-Agent：委派工具（需要 gateway；测试环境由调用方注入）
+        try:
+            from app.agent.multi_agent import make_subagent_tools
+            from app.api.routes.llm import get_gateway as _gw
+
+            for t in make_subagent_tools(db, _gw(), reg):
+                reg.register(t)
+        except Exception:  # noqa: BLE001 — 委派是可选能力
+            pass
     return reg
