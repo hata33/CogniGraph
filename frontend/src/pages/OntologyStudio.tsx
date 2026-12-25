@@ -6,6 +6,7 @@
  * 版本 Diff 回答"改了什么"；校验失败 422 的 issues 直接高亮。
  */
 
+import { App as AntApp } from 'antd'
 import {
   ApartmentOutlined,
   CheckOutlined,
@@ -36,7 +37,7 @@ import {
 } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 
-import { ontologyApi, errorText } from '../api/client'
+import { api, ontologyApi, errorText } from '../api/client'
 import type {
   ConceptDetail,
   CapabilityDetail,
@@ -46,6 +47,7 @@ import type {
   RelationDetail,
   ValidationIssue,
   VersionDetail,
+  InstanceDetail,
 } from '../types'
 
 const KIND_COLOR: Record<string, string> = {
@@ -73,6 +75,9 @@ export default function OntologyStudio() {
   const [relationForm] = Form.useForm()
   const [ruleForm] = Form.useForm()
   const [diff, setDiff] = useState<{ added: Record<string, string[]>; removed: Record<string, string[]> } | null>(null)
+  const [extractReport, setExtractReport] = useState<import('../types').ExtractReport | null>(null)
+  const [instances, setInstances] = useState<InstanceDetail[]>([])
+  const [extractDocs, setExtractDocs] = useState<{ id: number; filename: string; title: string | null }[]>([])
 
   const wrap = useCallback(
     async (fn: () => Promise<void>) => {
@@ -109,6 +114,11 @@ export default function OntologyStudio() {
 
   const loadDetail = useCallback(async (vid: number) => {
     setDetail(await ontologyApi.version(vid))
+    try {
+      setInstances((await ontologyApi.instances(vid)).instances)
+    } catch {
+      setInstances([])
+    }
   }, [])
 
   const loadEvidence = useCallback(async () => {
@@ -119,6 +129,11 @@ export default function OntologyStudio() {
     wrap(async () => {
       await loadOntologies()
       await loadEvidence()
+      try {
+        setExtractDocs((await api.documents()).documents)
+      } catch {
+        setExtractDocs([])
+      }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -218,6 +233,22 @@ export default function OntologyStudio() {
     wrap(async () => {
       await ontologyApi.reviewEvidence(id, status, 'studio')
       await loadEvidence()
+    })
+
+  const doExtract = (docId: number) =>
+    wrap(async () => {
+      const report = await ontologyApi.extractFromDoc({ document_id: docId, ontology_id: ontId ?? undefined })
+      setExtractReport(report)
+      if (ontId) await loadVersions(ontId)
+      if (versionId) await loadDetail(versionId)
+      await loadEvidence()
+    })
+
+  const addInstance = (v: { concept_id: number; name: string; attributes: Record<string, unknown> }) =>
+    wrap(async () => {
+      if (!versionId) return
+      await ontologyApi.createInstance(versionId, v)
+      await loadDetail(versionId)
     })
 
   const doDiff = () =>
@@ -558,6 +589,67 @@ export default function OntologyStudio() {
     </Space>
   )
 
+  const extractTab = (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      <Space wrap>
+        <Select
+          placeholder="选择已入库文档"
+          style={{ width: 260 }}
+          onChange={(v: number) => doExtract(v)}
+          loading={busy}
+          options={(extractDocs ?? []).map((d) => ({ value: d.id, label: d.title || d.filename }))}
+        />
+        <Typography.Text type="secondary">
+          LLM 只产候选：全部进入 draft 版本并挂 Evidence（待审核），不直接覆盖已发布模型。
+        </Typography.Text>
+      </Space>
+      {extractReport && (
+        <Card size="small" title={`抽取报告 · ${extractReport.model}`}>
+          <Descriptions
+            size="small"
+            column={2}
+            items={[
+              { key: 'c', label: '创建', children: Object.entries(extractReport.created).map(([k, v]) => `${k}×${v.length}`).join('  ') || '—' },
+              { key: 'e', label: '证据', children: `${extractReport.evidence_count} 条（待审核）` },
+            ]}
+          />
+          {extractReport.skipped.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              message={`${extractReport.skipped.length} 个候选被跳过（重复/非法）`}
+              description={extractReport.skipped.map((s2) => `${s2.kind}: ${s2.name} — ${s2.reason}`).join('；')}
+            />
+          )}
+        </Card>
+      )}
+    </Space>
+  )
+
+  const instancesTab = (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      {isDraft && <InstanceCreateForm concepts={detail?.concepts ?? []} onCreate={addInstance} busy={busy} />}
+      <Table
+        rowKey="id"
+        size="small"
+        pagination={{ pageSize: 8 }}
+        dataSource={instances}
+        columns={[
+          { title: '名称', dataIndex: 'name' },
+          { title: '概念', dataIndex: 'concept_id', render: (cid: number) => detail?.concepts.find((c) => c.id === cid)?.name ?? cid },
+          { title: '外部 ID', dataIndex: 'external_id', render: (v: string | null) => v ?? '—' },
+          {
+            title: '属性',
+            dataIndex: 'attributes',
+            ellipsis: true,
+            render: (a: Record<string, unknown>) => <Typography.Text style={{ fontSize: 12 }}>{JSON.stringify(a)?.slice(0, 60)}</Typography.Text>,
+          },
+        ]}
+        locale={{ emptyText: <Empty description="没有实例" /> }}
+      />
+    </Space>
+  )
+
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Typography.Title level={3} style={{ margin: 0 }}>
@@ -602,6 +694,8 @@ export default function OntologyStudio() {
               { key: 'relations', label: '关系', children: relationsTab },
               { key: 'rules', label: '规则', children: rulesTab },
               { key: 'capabilities', label: '能力', children: capabilitiesTab },
+              { key: 'extract', label: 'AI 抽取', children: extractTab },
+              { key: 'instances', label: '实例', children: instancesTab },
               { key: 'evidence', label: '证据审核', children: evidenceTab },
             ]}
           />
@@ -621,6 +715,60 @@ export default function OntologyStudio() {
           </Form.Item>
           <Form.Item name="description" label="描述">
             <Input.TextArea rows={2} />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </Space>
+  )
+}
+
+
+function InstanceCreateForm({
+  concepts,
+  onCreate,
+  busy,
+}: {
+  concepts: ConceptDetail[]
+  onCreate: (v: { concept_id: number; name: string; attributes: Record<string, unknown> }) => void
+  busy: boolean
+}) {
+  const { message } = AntApp.useApp()
+  const [open, setOpen] = useState(false)
+  const [form] = Form.useForm()
+  const concept = concepts.find((c) => c.id === form.getFieldValue('concept_id'))
+  return (
+    <Space wrap>
+      <Button icon={<PlusOutlined />} onClick={() => setOpen(true)}>
+        添加实例
+      </Button>
+      <Modal
+        title="添加实例"
+        open={open}
+        onCancel={() => setOpen(false)}
+        onOk={async () => {
+          const v = await form.validateFields()
+          let attrs: Record<string, unknown> = {}
+          try {
+            attrs = v.attributes ? JSON.parse(v.attributes) : {}
+          } catch {
+            message.error('属性必须是合法 JSON')
+            return
+          }
+          onCreate({ concept_id: v.concept_id, name: v.name, attributes: attrs })
+          setOpen(false)
+          form.resetFields()
+        }}
+        confirmLoading={busy}
+      >
+        <Form form={form} layout="vertical">
+          <Form.Item name="concept_id" label="概念" rules={[{ required: true }]}>
+            <Select options={concepts.map((c) => ({ value: c.id, label: c.name }))} onChange={() => form.setFieldsValue({})} />
+          </Form.Item>
+          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
+            <Input placeholder="如 A 企业" />
+          </Form.Item>
+          <Form.Item name="attributes" label="属性 JSON">
+            <Input.TextArea rows={3} placeholder={concept ? `如 {${concept.attributes.map((a) => `"${a.slug}": ...`).join(', ')}}` : '{}'} />
           </Form.Item>
         </Form>
       </Modal>

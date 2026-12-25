@@ -5,7 +5,7 @@
  */
 
 import { DatabaseOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
-import { Alert, Button, Card, Empty, Input, InputNumber, Popconfirm, Radio, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Checkbox, Empty, Input, InputNumber, Popconfirm, Radio, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 
 import { errorText, ragApi } from '../api/client'
@@ -17,6 +17,8 @@ export default function RagPlayground() {
   const [indexes, setIndexes] = useState<{ name: string; embedder: string; chunk_count: number; build_ms: number }[]>([])
   const [query, setQuery] = useState('资产负债率超过多少算高风险')
   const [mode, setMode] = useState('hybrid')
+  const [rewrite, setRewrite] = useState(false)
+  const [rerankMode, setRerankMode] = useState<string>('on')
   const [topK, setTopK] = useState(5)
   const [result, setResult] = useState<RagSearchResult | null>(null)
   const [compare, setCompare] = useState<RagCompareResult | null>(null)
@@ -59,7 +61,7 @@ export default function RagPlayground() {
 
   const search = () =>
     wrap(async () => {
-      setResult(await ragApi.search({ query, mode, top_k: topK }))
+      setResult(await ragApi.search({ query, mode, top_k: topK, rewrite, rerank: rerankMode === 'off' ? false : rerankMode }))
     })
 
   const doCompare = () =>
@@ -109,6 +111,14 @@ export default function RagPlayground() {
         ]} />
         <span>top_k</span>
         <InputNumber min={1} max={10} value={topK} onChange={(v) => setTopK(v ?? 5)} />
+        <Checkbox checked={rewrite} onChange={(e) => setRewrite(e.target.checked)}>
+          LLM 改写（多查询）
+        </Checkbox>
+        <Select value={rerankMode} onChange={setRerankMode} style={{ width: 130 }} options={[
+          { value: 'on', label: '确定性重排' },
+          { value: 'api', label: 'API 重排' },
+          { value: 'off', label: '关闭重排' },
+        ]} />
         <Button type="primary" icon={<SearchOutlined />} loading={busy} onClick={search}>
           检索
         </Button>

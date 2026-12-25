@@ -203,6 +203,17 @@ export const ontologyApi = {
   ) => request<RuleDetail>(`/api/ontology/versions/${versionId}/rules`, json(body)),
   evidence: (status?: string) =>
     request<{ evidence: EvidenceInfo[] }>(`/api/ontology/evidence${status ? `?status=${status}` : ''}`),
+  extractFromDoc: (body: { document_id: number; ontology_id?: number; created_by?: string }) =>
+    request<import('../types').ExtractReport>('/api/ontology/extract', json(body)),
+  documents: () => request<{ documents: { id: number; filename: string; title: string | null }[] }>('/api/documents'),
+  instances: (versionId: number) =>
+    request<{ instances: import('../types').InstanceDetail[] }>(`/api/ontology/versions/${versionId}/instances`),
+  createInstance: (
+    versionId: number,
+    body: { concept_id: number; name: string; external_id?: string; attributes: Record<string, unknown> },
+  ) => request<import('../types').InstanceDetail>(`/api/ontology/versions/${versionId}/instances`, json(body)),
+  deleteInstance: (versionId: number, id: number) =>
+    request<void>(`/api/ontology/versions/${versionId}/instances/${id}`, { method: 'DELETE' }),
   reviewEvidence: (id: number, status: 'accepted' | 'rejected', by: string) =>
     request<EvidenceInfo>(`/api/ontology/evidence/${id}/review`, json({ status, reviewed_by: by })),
 }
@@ -216,6 +227,16 @@ export const ragApi = {
     request<{ indexes: { name: string; embedder: string; chunk_count: number; built_at: string | null; build_ms: number }[] }>(
       '/api/rag/index',
     ),
-  search: (body: { query: string; mode?: string; top_k?: number }) => request<RagSearchResult>('/api/rag/search', json(body)),
+  search: (body: { query: string; mode?: string; top_k?: number; rewrite?: boolean; rerank?: boolean | string }) =>
+    request<RagSearchResult>('/api/rag/search', json(body)),
   compare: (body: { query: string; top_k?: number }) => request<RagCompareResult>('/api/rag/compare', json(body)),
+}
+
+export const evalVersionApi = {
+  newVersion: (datasetId: string, body: { name?: string; cases?: unknown[] }) =>
+    request<EvalDataset>(`/api/eval/datasets/${datasetId}/versions`, json(body)),
+  lineage: (datasetId: string) =>
+    request<{ root: string; versions: { dataset_id: string; name: string; version: number; case_count: number; experiments: number }[] }>(
+      `/api/eval/datasets/${datasetId}/lineage`,
+    ),
 }

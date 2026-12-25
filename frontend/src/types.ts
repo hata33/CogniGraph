@@ -384,3 +384,22 @@ export interface RagCompareResult {
   results: Record<string, { hits: RagHit[]; trace: Record<string, unknown> }>
   overlap: Record<string, number>
 }
+
+export interface InstanceDetail {
+  id: number
+  concept_id: number
+  external_id: string | null
+  name: string
+  attributes: Record<string, unknown>
+  valid_from: string | null
+  valid_to: string | null
+}
+
+export interface ExtractReport {
+  ontology_id: number
+  version_id: number
+  created: Record<string, string[]>
+  skipped: { kind: string; name: string; reason: string }[]
+  evidence_count: number
+  model: string
+}

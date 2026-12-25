@@ -9,6 +9,7 @@ import {
   Alert,
   Button,
   Card,
+  Drawer,
   Descriptions,
   Empty,
   Input,
@@ -24,9 +25,10 @@ import {
   Tag,
   Typography,
 } from 'antd'
+import { App as AntApp } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 
-import { evalApi, errorText } from '../api/client'
+import { evalApi, evalVersionApi, errorText } from '../api/client'
 import type {
   CaseResult,
   CompareResult,
@@ -48,6 +50,7 @@ const ATTR_COLORS: Record<string, string> = {
 }
 
 export default function EvaluationLab() {
+  const { message } = AntApp.useApp()
   const [error, setError] = useState<string | null>(null)
   const [datasets, setDatasets] = useState<EvalDataset[]>([])
   const [experiments, setExperiments] = useState<EvalExperimentSummary[]>([])
@@ -66,6 +69,8 @@ export default function EvaluationLab() {
   const [detail, setDetail] = useState<EvalExperimentDetail | null>(null)
   const [compareSel, setCompareSel] = useState<string[]>([])
   const [compare, setCompare] = useState<CompareResult | null>(null)
+  const [editing, setEditing] = useState<EvalDataset | null>(null)
+  const [editText, setEditText] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -126,6 +131,23 @@ export default function EvaluationLab() {
   const doCompare = () =>
     wrap(async () => setCompare(await evalApi.compare(compareSel, [])))
 
+  const openCaseEditor = (d: EvalDataset) =>
+    wrap(async () => {
+      const full = await evalApi.dataset(d.dataset_id)
+      setEditing(full)
+      setEditText(JSON.stringify(full.cases, null, 2))
+    })
+
+  const saveCasesAsNewVersion = () =>
+    wrap(async () => {
+      if (!editing) return
+      const cases = JSON.parse(editText)
+      await evalVersionApi.newVersion(editing.dataset_id, { cases })
+      message.success('已保存为新版本（旧版本与实验结果不受影响）')
+      setEditing(null)
+      await load()
+    })
+
   const datasetsTab = (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Space wrap>
@@ -172,11 +194,14 @@ export default function EvaluationLab() {
           { title: 'Case 数', dataIndex: 'case_count', width: 80 },
           {
             title: '操作',
-            width: 120,
+            width: 180,
             render: (_: unknown, r: EvalDataset) => (
-              <Popconfirm title="删除该数据集？" onConfirm={() => wrap(async () => { await evalApi.deleteDataset(r.dataset_id); await load() })}>
-                <Button size="small" danger type="link">删除</Button>
-              </Popconfirm>
+              <Space size={4}>
+                <Button size="small" type="link" onClick={() => openCaseEditor(r)}>编辑案例</Button>
+                <Popconfirm title="删除该数据集？" onConfirm={() => wrap(async () => { await evalApi.deleteDataset(r.dataset_id); await load() })}>
+                  <Button size="small" danger type="link">删除</Button>
+                </Popconfirm>
+              </Space>
             ),
           },
         ]}
@@ -350,6 +375,29 @@ export default function EvaluationLab() {
           </Space>
         )}
       </Modal>
+
+      {/* ---- 案例编辑抽屉 ---- */}
+      <Drawer
+        title={editing ? `编辑案例 · ${editing.name}（保存为新版本）` : '编辑案例'}
+        open={editing != null}
+        onClose={() => setEditing(null)}
+        width={640}
+        footer={
+          <Space>
+            <Button type="primary" loading={busy} onClick={saveCasesAsNewVersion}>
+              保存为新版本
+            </Button>
+            <Typography.Text type="secondary">旧版本与已有实验结果不受影响</Typography.Text>
+          </Space>
+        }
+      >
+        <Input.TextArea
+          rows={18}
+          value={editText}
+          onChange={(e) => setEditText(e.target.value)}
+          style={{ fontFamily: 'monospace', fontSize: 12 }}
+        />
+      </Drawer>
     </Space>
   )
 }
