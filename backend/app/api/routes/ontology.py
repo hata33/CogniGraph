@@ -9,6 +9,7 @@ from app.core.db import get_db
 from app.llm.gateway import LLMError, LLMGateway
 from app.llm.router import NoModelAvailable
 from app.ontology import extractor as svc_extract
+from app.ontology import propagation as svc_propagation
 from app.ontology import service as svc
 from app.ontology.service import OntologyError
 
@@ -155,6 +156,13 @@ class ReviewIn(BaseModel):
     reviewed_by: str | None = None
 
 
+class PropagateIn(BaseModel):
+    version_id: int
+    instance_id: int
+    max_depth: int = Field(4, ge=1, le=8)
+    include_kinds: list[str] | None = None
+
+
 class ExtractIn(BaseModel):
     document_id: int
     ontology_id: int | None = None
@@ -164,6 +172,22 @@ class ExtractIn(BaseModel):
 class FactsIn(BaseModel):
     facts: dict = Field(default_factory=dict)
     codes: list[str] | None = None
+
+
+@router.post("/propagate")
+def propagate(body: PropagateIn, db: Session = Depends(get_db)):
+    """风险传导分析：沿传导假设做路径扩展，每节点应用规则引擎，产出带置信度的传导链。"""
+    try:
+        report = svc_propagation.propagate(
+            db,
+            body.version_id,
+            body.instance_id,
+            max_depth=body.max_depth,
+            include_kinds=tuple(body.include_kinds) if body.include_kinds else ("causal_hypothesis", "dependency"),
+        )
+    except OntologyError as e:
+        raise _err(e) from e
+    return report.to_dict()
 
 
 @router.post("/extract", status_code=201)

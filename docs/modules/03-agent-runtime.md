@@ -204,6 +204,15 @@ registry ──► [tools 筛选]   ─┘        │
 
 与 Planning 的分工：Planning 拆"做什么"，spawn_subtask 解决"交给谁做"。
 
+## 4.11 风险传导分析（Reasoning Engine 核心）
+
+`app/ontology/propagation.py` + `POST /api/ontology/propagate`：
+- 沿实例关系图 BFS 扩展（默认只看 causal_hypothesis / dependency——observed 关系如"控股"不是传导）
+- 每个节点独立应用规则引擎（确定性判定），传导链回答"在哪一环触发了什么预警"
+- 路径置信度 = 各段 confidence 连乘（衰减）；传导假设 ≠ 因果，结论由上游报告生成时降级措辞
+- 路径内回边 = 传导环：记录警告并停止扩展；深度耗尽的节点仍检查回边
+- 纯确定性计算，不走 LLM
+
 ## 5. Checkpoint
 
 表 `agent_checkpoints(run_id, iteration, state JSON, created_at)`，联合主键 `(run_id, iteration)`。保留全部历史（便于回放"第 3 轮时 Agent 看到了什么"），不覆盖。
