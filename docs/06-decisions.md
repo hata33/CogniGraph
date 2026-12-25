@@ -148,3 +148,10 @@ Q1（目标岗位）已由用户明确为高级 AI 应用 / Agent 工程师。Q2
 - **决定**：`HashingEmbedder`（CJK bigram → sha1 → 桶，全 +1，L2 归一化）。有 `DASHSCOPE_API_KEY` 时 `default_embedder()` 自动切 `APIEmbedder`，索引按 embedder 名缓存，不匹配自动重建
 - **理由**：带符号 hashing 在短 query vs 长 doc 时噪声压过信号，余弦可为负（实测 -0.04）；全 +1 实测相关 0.34 / 无关 0.10
 - **影响**：它是 baseline 不是生产方案；Evaluation 的 EXP-002（关键词）vs EXP-003（混合）就用它
+
+### ADR-012 · 评估核心零依赖：Target 协议隔离一切外部模块
+
+- **状态**：已采纳（V0.7）
+- **背景**：评估系统要能独立运行、能接其他 Agent 项目；如果它 import Runtime / RAG 的类型，就被本项目锁死
+- **决定**：`evaluation/` 包除 `targets.py`（适配器）外不 import 其他 app 模块。协议三行：`run(input) -> (output, trace, latency_ms, error)`。评估器注册表可扩展，新增 LLM-judge 不改 Runner
+- **影响**：trace 是松散 JSON，字段约定（events / iterations / bm25_candidates）写在各 Target 适配器里；跨项目评测时第三方只需实现 Target 协议

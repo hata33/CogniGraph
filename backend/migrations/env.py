@@ -20,6 +20,7 @@ from app import models  # noqa: E402, F401 — 确保模型已注册到 metadata
 from app.agent import checkpoint as agent_checkpoint_models  # noqa: E402, F401
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import Base  # noqa: E402
+from app.evaluation import models as eval_models  # noqa: E402, F401
 from app.ontology import models as ontology_models  # noqa: E402, F401
 from app.rag import indexer as rag_models  # noqa: E402, F401
 

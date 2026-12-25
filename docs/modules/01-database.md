@@ -59,6 +59,15 @@
 
 不改 `documents.status`：其 `indexed` 是阶段 1 的「LLM 分类完成」，RAG 索引状态以 `rag_indexes.meta` 为准。
 
+### V0.7 Evaluation（迁移 `e5b9c3d8a1f7`）
+
+设计详见 [05-evaluation.md](05-evaluation.md)。
+
+| 表 | 用途 | 关键字段 |
+| --- | --- | --- |
+| `evaluation_datasets` | 评测数据集全量（含 cases） | dataset_id、kind、data(JSON)、case_count |
+| `evaluation_experiments` | 实验结果全量（含 case 级明细） | experiment_id、dataset_id、target_type、config(JSON)、result(JSON)、pass_rate |
+
 ## 2. 存储分工
 
 | 存储 | 职责 |
