@@ -91,8 +91,8 @@ export const api = {
   },
   document: (id: number) => request<DocDetail>(`/api/documents/${id}`),
   deleteDocument: (id: number) => request<void>(`/api/documents/${id}`, { method: 'DELETE' }),
-  uploadText: (filename: string, content: string) =>
-    request<DocSummary>('/api/documents/text', json({ filename, content })),
+  uploadText: (filename: string, content: string, chunkStrategy = 'window') =>
+    request<DocSummary>('/api/documents/text', json({ filename, content, chunk_strategy: chunkStrategy })),
   uploadFile: async (file: File) => {
     const form = new FormData()
     form.append('file', file)
