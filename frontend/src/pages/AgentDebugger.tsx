@@ -36,6 +36,7 @@ import {
   Timeline,
   Tooltip,
   Typography,
+  Input,
 } from 'antd'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
@@ -130,6 +131,9 @@ export default function AgentDebugger() {
   const [error, setError] = useState<string | null>(null)
   const [resumeOpen, setResumeOpen] = useState(false)
   const [rerunOpen, setRerunOpen] = useState(false)
+  const [liveTask, setLiveTask] = useState('分析 A 企业的经营风险')
+  const [liveEvents, setLiveEvents] = useState<{ type: string; data: Record<string, unknown> }[]>([])
+  const [liveRunning, setLiveRunning] = useState(false)
 
   const loadRuns = useCallback(async () => {
     try {
@@ -197,6 +201,49 @@ export default function AgentDebugger() {
     }
   }, [selected])
 
+  const liveRun = useCallback(
+    async (task: string) => {
+      setLiveEvents([])
+      setLiveRunning(true)
+      setError(null)
+      try {
+        const resp = await fetch('/api/agent/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ task }),
+        })
+        if (!resp.ok || !resp.body) throw new Error(`SSE HTTP ${resp.status}`)
+        const reader = resp.body.getReader()
+        const dec = new TextDecoder()
+        let buf = ''
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buf += dec.decode(value, { stream: true })
+          const blocks = buf.split('\n\n')
+          buf = blocks.pop() ?? ''
+          for (const block of blocks) {
+            const lines = block.split('\n')
+            const etype = lines.find((l) => l.startsWith('event: '))?.slice(7)
+            const dataLine = lines.find((l) => l.startsWith('data: '))?.slice(6)
+            if (!etype) continue
+            const data = dataLine ? (JSON.parse(dataLine) as Record<string, unknown>) : {}
+            if (etype === 'run_final') {
+              await loadRuns()
+            } else if (etype !== 'open') {
+              setLiveEvents((prev) => [...prev, { type: etype, data }])
+            }
+          }
+        }
+      } catch (e) {
+        setError(errorText(e))
+      } finally {
+        setLiveRunning(false)
+      }
+    },
+    [loadRuns],
+  )
+
   const rerun = useCallback(
     async (task: string, maxIterations: number, tokenBudget: number) => {
       if (!selected) return
@@ -239,6 +286,38 @@ export default function AgentDebugger() {
         Agent Debugger
       </Typography.Title>
       {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
+
+      {/* ---- 实时执行（SSE） ---- */}
+      <Card title="实时执行（SSE）">
+        <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+          <Space wrap>
+            <Input style={{ width: 420 }} value={liveTask} onChange={(ev: unknown) => setLiveTask((ev as { target: { value: string } }).target.value)} placeholder="输入任务" />
+            <Button
+              type="primary"
+              loading={liveRunning}
+              onClick={() => liveRun(liveTask)}
+            >
+              实时运行
+            </Button>
+          </Space>
+          {liveEvents.length > 0 && (
+            <div style={{ maxHeight: 260, overflow: 'auto', width: '100%' }}>
+              <Timeline
+                items={liveEvents.map((e, i) => ({
+                  key: i,
+                  color: eventColor({ type: e.type } as AgentEvent),
+                  children: (
+                    <span>
+                      <Tag style={{ marginRight: 8 }}>{e.type}</Tag>
+                      <span style={{ fontSize: 12 }}>{String(JSON.stringify(e.data)).slice(0, 120)}</span>
+                    </span>
+                  ),
+                }))}
+              />
+            </div>
+          )}
+        </Space>
+      </Card>
 
       {/* ---- Runs 列表 ---- */}
       <Card
