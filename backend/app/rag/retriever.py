@@ -90,13 +90,21 @@ class Retriever:
 
         bm25_lists: list[list[tuple[str, float]]] = []
         vec_lists: list[list[tuple[str, float]]] = []
+        # 各路原始分：与候选召回同一次调用收集，禁止为解释信息重复检索
+        scores: dict[str, dict[str, float]] = {}
         for q in queries:
             if cfg.mode in ("bm25", "hybrid"):
                 lst = [(k, s) for k, s in self.bm25.search(q, cfg.candidate_k) if self._passes(k, cfg)]
                 bm25_lists.append(lst)
+                for k, s in lst:
+                    per = scores.setdefault(k, {})
+                    per["bm25"] = max(per.get("bm25", 0.0), round(s, 4))
             if cfg.mode in ("vector", "hybrid"):
                 lst = [(k, s) for k, s in self.vector.search(q, cfg.candidate_k) if self._passes(k, cfg)]
                 vec_lists.append(lst)
+                for k, s in lst:
+                    per = scores.setdefault(k, {})
+                    per["vector"] = max(per.get("vector", 0.0), round(s, 4))
 
         trace.bm25_candidates = len({k for lst in bm25_lists for k, _ in lst})
         trace.vector_candidates = len({k for lst in vec_lists for k, _ in lst})
@@ -116,14 +124,6 @@ class Retriever:
 
         fused = rrf_fuse(lists, k=cfg.rrf_k, top_k=cfg.candidate_k, weights=weights)
         trace.fused = len(fused)
-
-        # 各路原始分，便于解释
-        scores: dict[str, dict[str, float]] = {}
-        for q in queries:
-            for k, s in self.bm25.search(q, cfg.candidate_k):
-                scores.setdefault(k, {})["bm25"] = max(scores.get(k, {}).get("bm25", 0.0), round(s, 4))
-            for k, s in self.vector.search(q, cfg.candidate_k):
-                scores.setdefault(k, {})["vector"] = max(scores.get(k, {}).get("vector", 0.0), round(s, 4))
 
         hits = []
         for key, score in fused:
