@@ -1,18 +1,19 @@
-"""Agent Runtime API：run / resume / trace / checkpoints / 回放。
+"""Agent Runtime API：run / stream / resume / trace / checkpoints / 回放。
 
-V0.2 同步执行（请求内跑完循环或跑到等待人工）。SSE 流式在 V0.6 Agent Debugger 时加。
+V0.8 M1.1：Runtime/Guard/RunConfig 的构建统一走 app.agent.factory——
+/run 与 /stream 契约一致（同参数必同行为），resume 从 AgentRun.config 完整还原配置。
+SSE 的执行线程使用独立 DB Session（SQLAlchemy Session 非线程安全，也不能在
+客户端断开后被请求作用域关闭）。
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.agent.builtin_tools import default_registry
-from app.agent.checkpoint import AgentCheckpoint, AgentEvent, AgentRun, DBCheckpointStore
-from app.agent.guards import GuardChain, IdempotencyGuard, MaxIterationsGuard, TokenBudgetGuard, ToolAllowlistGuard
-from app.agent.runtime import AgentRuntime, RunConfig
-from app.api.routes.llm import get_gateway
-from app.core.db import get_db
+from app.agent.checkpoint import AgentCheckpoint, AgentEvent, AgentRun
+from app.agent.factory import build_runtime, request_to_config
+from app.agent.runtime import RunConfig
+from app.core.db import SessionLocal, get_db
 from app.llm.gateway import LLMError
 from app.llm.router import NoModelAvailable
 
@@ -23,7 +24,10 @@ class RunRequest(BaseModel):
     task: str = Field(min_length=1)
     max_iterations: int = Field(10, ge=1, le=50)
     token_budget: int = Field(50_000, ge=1_000)
-    tool_allowlist: set[str] | None = None
+    tool_allowlist: set[str] | None = None  # None=全部；空集=全禁
+    tool_tags: set[str] | None = None
+    tool_auto: bool = False
+    max_tools: int = Field(8, ge=1, le=50)
     idempotency: bool = True
     temperature: float = Field(0.2, ge=0, le=2)
     ontology_version_id: int | None = None
@@ -31,7 +35,10 @@ class RunRequest(BaseModel):
     skill: str | None = None
     context_budget: int = Field(12_000, ge=2_000)
     keep_recent: int = Field(6, ge=0, le=50)
-    tool_tags: set[str] | None = None
+
+
+# /stream 与 /run 同契约：相同请求参数必然产生相同执行语义（M1.1 核心修复点）
+StreamRunRequest = RunRequest
 
 
 class ResumeRequest(BaseModel):
@@ -40,25 +47,11 @@ class ResumeRequest(BaseModel):
     note: str | None = None
 
 
-def _runtime(db: Session, req: RunRequest | None = None) -> AgentRuntime:
-    gw = get_gateway()
-    reg = default_registry(db, version_id=req.ontology_version_id if req else None)
-    guards = GuardChain(
-        MaxIterationsGuard(limit=req.max_iterations if req else 10),
-        TokenBudgetGuard(limit=req.token_budget if req else 50_000),
-    )
-    if req and req.tool_allowlist:
-        guards.guards += (ToolAllowlistGuard(allow=req.tool_allowlist),)
-    if not req or req.idempotency:
-        guards.guards += (IdempotencyGuard(),)
-    return AgentRuntime(gw, reg, guards=guards, checkpoint=DBCheckpointStore(db), agent_name="default")
-
-
 @router.post("/run")
 def run(req: RunRequest, db: Session = Depends(get_db)):
-    rt = _runtime(db, req)
+    cfg = request_to_config(req)
+    rt = build_runtime(db, cfg)
     try:
-        cfg = RunConfig(**req.model_dump(exclude={"ontology_version_id"}))
         result = rt.run(req.task, config=cfg, db=db)
     except NoModelAvailable as e:
         raise HTTPException(503, str(e)) from e
@@ -69,9 +62,14 @@ def run(req: RunRequest, db: Session = Depends(get_db)):
 
 @router.post("/runs/{run_id}/resume")
 def resume(run_id: str, req: ResumeRequest, db: Session = Depends(get_db)):
-    rt = _runtime(db)
+    row = db.query(AgentRun).filter(AgentRun.run_id == run_id).first()
+    if not row:
+        raise HTTPException(404, f"run {run_id} not found")
+    # 完整还原原配置：guards / registry（ontology_version_id）/ 上下文参数全部按 run 时快照
+    cfg = RunConfig.from_persist(row.config) if row.config else RunConfig()
+    rt = build_runtime(db, cfg)
     try:
-        result = rt.resume(run_id, approved=req.approved, by=req.by, note=req.note, db=db)
+        result = rt.resume(run_id, approved=req.approved, by=req.by, note=req.note, db=db, config=cfg)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     except RuntimeError as e:
@@ -79,16 +77,14 @@ def resume(run_id: str, req: ResumeRequest, db: Session = Depends(get_db)):
     return result.to_dict()
 
 
-class StreamRunRequest(BaseModel):
-    task: str = Field(min_length=1)
-    max_iterations: int = Field(10, ge=1, le=50)
-    token_budget: int = Field(50_000, ge=1_000)
-    temperature: float = Field(0.2, ge=0, le=2)
-
-
 @router.post("/stream")
-async def stream_run(body: StreamRunRequest, db: Session = Depends(get_db)):
-    """SSE 实时执行：事件在执行过程中逐条推送（run_started → … → run_final）。"""
+async def stream_run(body: StreamRunRequest):
+    """SSE 实时执行：事件在执行过程中逐条推送（run_started → … → run_final）。
+
+    与 /run 同契约（同一 RunRequest → 同一 RunConfig → 同一 Guard 链）。
+    执行在独立线程 + 独立 Session 中进行：客户端断开不中断执行，
+    请求作用域的 Session 不会被后台线程触碰。
+    """
     import asyncio
     import json as json_mod
     from concurrent.futures import ThreadPoolExecutor
@@ -97,13 +93,20 @@ async def stream_run(body: StreamRunRequest, db: Session = Depends(get_db)):
 
     from app.agent.events import QueueSink
 
-    rt = _runtime(db, None)
+    cfg = request_to_config(body)
     sink = QueueSink()
-    rt._sink = sink
-    cfg = RunConfig(max_iterations=body.max_iterations, token_budget=body.token_budget, temperature=body.temperature)
+
+    def _execute():
+        session = SessionLocal()
+        try:
+            rt = build_runtime(session, cfg, sink=sink)
+            return rt.run(body.task, config=cfg, db=session)
+        finally:
+            session.close()
+
     pool = ThreadPoolExecutor(max_workers=1)
     loop = asyncio.get_running_loop()
-    fut = loop.run_in_executor(pool, lambda: rt.run(body.task, config=cfg, db=db))
+    fut = loop.run_in_executor(pool, _execute)
 
     async def gen():
         yield "event: open\ndata: {}\n\n"
@@ -121,6 +124,7 @@ async def stream_run(body: StreamRunRequest, db: Session = Depends(get_db)):
                 except Exception as e:  # noqa: BLE001
                     payload = {"error": str(e)}
                 yield f"event: run_final\ndata: {json_mod.dumps(payload, ensure_ascii=False)}\n\n"
+                pool.shutdown(wait=False)
                 break
             await asyncio.sleep(0.1)
 
@@ -131,6 +135,8 @@ async def stream_run(body: StreamRunRequest, db: Session = Depends(get_db)):
 
 @router.get("/tools")
 def list_tools(db: Session = Depends(get_db)):
+    from app.agent.builtin_tools import default_registry
+
     reg = default_registry(db)
     return {"tools": reg.schemas()}
 

@@ -92,7 +92,11 @@ class RagTarget(Target):
 
 class AgentTarget(Target):
     """Agent 目标。config: task 模板（{input} 占位）/ max_iterations / tool_tags / allowlist。
-    output = final_content；trace = 事件摘要 + iterations。需要模型密钥，没配会抛 TargetError。"""
+    output = final_content；trace = 事件摘要 + iterations。需要模型密钥，没配会抛 TargetError。
+
+    V0.8 M1.1：走 app.agent.factory 统一构建——allowlist 现在既过滤展示也限制执行权限，
+    guards 与 RunConfig 同源，行为与 /api/agent/run 一致。
+    """
 
     type = "agent"
 
@@ -101,31 +105,30 @@ class AgentTarget(Target):
         self.config = config or {}
 
     def run(self, case_input: Any) -> TargetOutput:
-        from app.agent.builtin_tools import default_registry
         from app.agent.checkpoint import DBCheckpointStore
-        from app.agent.guards import GuardChain, IdempotencyGuard, MaxIterationsGuard, TokenBudgetGuard
+        from app.agent.factory import build_guard_chain, build_registry
         from app.agent.runtime import AgentRuntime, RunConfig
         from app.api.routes.llm import get_gateway
         from app.llm.router import NoModelAvailable
 
-        cfg = self.config
-        task = (cfg.get("task_template") or "{input}").format(input=case_input)
+        c = self.config
+        task = (c.get("task_template") or "{input}").format(input=case_input)
+        rc = RunConfig(
+            task="agent",
+            max_iterations=c.get("max_iterations", 6),
+            token_budget=c.get("token_budget", 20_000),
+            tool_tags=set(c["tool_tags"]) if c.get("tool_tags") else None,
+            tool_allowlist=set(c["tool_allowlist"]) if c.get("tool_allowlist") else None,
+            temperature=c.get("temperature", 0.2),
+            ontology_version_id=c.get("ontology_version_id"),
+            idempotency=c.get("idempotency", True),
+        ).normalized()
         rt = AgentRuntime(
             get_gateway(),
-            default_registry(self.db, version_id=cfg.get("ontology_version_id")),
-            guards=GuardChain(
-                MaxIterationsGuard(cfg.get("max_iterations", 6)),
-                TokenBudgetGuard(cfg.get("token_budget", 20_000)),
-                IdempotencyGuard(),
-            ),
+            build_registry(self.db, rc),
+            guards=build_guard_chain(rc),
             checkpoint=DBCheckpointStore(self.db),
             agent_name="eval",
-        )
-        rc = RunConfig(
-            max_iterations=cfg.get("max_iterations", 6),
-            token_budget=cfg.get("token_budget", 20_000),
-            tool_tags=set(cfg["tool_tags"]) if cfg.get("tool_tags") else None,
-            tool_allowlist=set(cfg["tool_allowlist"]) if cfg.get("tool_allowlist") else None,
         )
         try:
             result = rt.run(task, config=rc, db=self.db)
