@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from app.evaluation.rag_metrics import METRIC_CATALOG, create_metric_evaluator
 from app.evaluation.ranking_judge import LLMJudgeEvaluator, RankingEvaluator
 from app.evaluation.schemas import Case, Score
 from app.rag.vector import HashingEmbedder, cosine
@@ -211,6 +212,10 @@ def create_evaluator(type_: str, params: dict[str, Any] | None = None) -> Evalua
         "ranking": RankingEvaluator,
         "llm_judge": LLMJudgeEvaluator,
     }
+    if type_ not in factories:
+        ext = create_metric_evaluator(type_, params)
+        if ext is not None:
+            return ext
     cls = factories.get(type_)
     if not cls:
         raise ValueError(f"unknown evaluator type: {type_}. available: {sorted(factories)}")
@@ -227,4 +232,4 @@ def available_evaluators() -> list[dict[str, Any]]:
         {"type": "composite", "desc": "加权组合"},
         {"type": "ranking", "desc": "RAG 排序指标：recall / precision / mrr / hit_rate @k"},
         {"type": "llm_judge", "desc": "模型裁判 0~1 分（无模型时跳过不计失败；需人工复核校准）"},
-    ]
+    ] + METRIC_CATALOG
