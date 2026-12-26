@@ -19,11 +19,13 @@ dependencies = [
     "openpyxl>=3.1",
     # LightRAG (vendored) 核心依赖
     "networkx>=3.2",
-    "nano-vectordb>=1.2",
+    "nano-vectordb>=0.0.4.3",
     "json-repair>=0.59",
     "tiktoken>=0.8",
     "tenacity>=8.5",
     "aiofiles>=24.1",
+    "numpy>=1.26",
+    "python-dotenv>=1.0",
 ]
 
 [project.optional-dependencies]
