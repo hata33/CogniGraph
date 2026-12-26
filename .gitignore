@@ -35,3 +35,4 @@ logs/
 .tmp/
 **/data/uploads/
 **/data/*.db
+backend/data/
