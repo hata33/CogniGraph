@@ -138,6 +138,4 @@ async def lightrag_query(req: LightRAGQueryRequest):
     from app.rag import lightrag_bridge as bridge
 
     rag = bridge.get_lightrag(req.index_name)
-    return await bridge.query(
-        rag, req.query, mode=req.mode, top_k=req.top_k, only_context=req.only_context
-    )
+    return await bridge.query(rag, req.query, mode=req.mode, top_k=req.top_k, only_context=req.only_context)

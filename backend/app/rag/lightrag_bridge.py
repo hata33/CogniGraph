@@ -42,17 +42,17 @@ def _make_llm_func(gateway: LLMGateway):
     async def llm_func(
         prompt: str,
         system_prompt: str | None = None,
-        history_messages: list = [],
+        history_messages: list | None = None,
         **kwargs,
     ) -> str:
+        if history_messages is None:
+            history_messages = []
         messages: list[dict[str, str]] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.extend(history_messages)
         messages.append({"role": "user", "content": prompt})
-        result = await asyncio.to_thread(
-            gateway.chat, messages, task="lightrag", temperature=0.0
-        )
+        result = await asyncio.to_thread(gateway.chat, messages, task="lightrag", temperature=0.0)
         return result.content
 
     return llm_func
@@ -65,6 +65,7 @@ def _make_embedding_func():
 
     async def embed(texts: list[str]) -> list[list[float]]:
         import numpy as np
+
         return np.array(await asyncio.to_thread(embedder.embed_batch, list(texts)))
 
     return EmbeddingFunc(

@@ -79,6 +79,56 @@ def resume(run_id: str, req: ResumeRequest, db: Session = Depends(get_db)):
     return result.to_dict()
 
 
+class StreamRunRequest(BaseModel):
+    task: str = Field(min_length=1)
+    max_iterations: int = Field(10, ge=1, le=50)
+    token_budget: int = Field(50_000, ge=1_000)
+    temperature: float = Field(0.2, ge=0, le=2)
+
+
+@router.post("/stream")
+async def stream_run(body: StreamRunRequest, db: Session = Depends(get_db)):
+    """SSE 实时执行：事件在执行过程中逐条推送（run_started → … → run_final）。"""
+    import asyncio
+    import json as json_mod
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.responses import StreamingResponse
+
+    from app.agent.events import QueueSink
+
+    rt = _runtime(db, None)
+    sink = QueueSink()
+    rt._sink = sink
+    cfg = RunConfig(max_iterations=body.max_iterations, token_budget=body.token_budget, temperature=body.temperature)
+    pool = ThreadPoolExecutor(max_workers=1)
+    loop = asyncio.get_running_loop()
+    fut = loop.run_in_executor(pool, lambda: rt.run(body.task, config=cfg, db=db))
+
+    async def gen():
+        yield "event: open\ndata: {}\n\n"
+        while True:
+            for e in sink.drain():
+                yield f"event: {e.type}\ndata: {json_mod.dumps(e.to_dict(), ensure_ascii=False, default=str)}\n\n"
+            if fut.done():
+                try:
+                    final = fut.result()
+                    payload = {
+                        "run_id": final.state.run_id,
+                        "status": final.status,
+                        "final_content": final.final_content,
+                    }
+                except Exception as e:  # noqa: BLE001
+                    payload = {"error": str(e)}
+                yield f"event: run_final\ndata: {json_mod.dumps(payload, ensure_ascii=False)}\n\n"
+                break
+            await asyncio.sleep(0.1)
+
+    return StreamingResponse(
+        gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
+
+
 @router.get("/tools")
 def list_tools(db: Session = Depends(get_db)):
     reg = default_registry(db)

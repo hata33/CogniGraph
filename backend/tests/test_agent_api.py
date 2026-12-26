@@ -125,3 +125,47 @@ def test_context_inspector_endpoint(client, db, fake_gateway, monkeypatch):
     assert c2["context"]["message_count"] == 4  # + assistant(tool_calls) + tool
     assert client.get(f"/api/agent/runs/{run_id}/context/99").status_code == 404
     assert client.get("/api/agent/runs/r_nope/context/1").status_code == 404
+
+
+def test_stream_sse(client, db, monkeypatch):
+    """SSE 实时执行：事件逐条流出，最后 run_final。"""
+    import json as json_mod
+
+    from app.agent.tools import ToolRegistry
+    from app.agent.tools import tool as tool_dec
+
+    reg = ToolRegistry()
+    reg.register(tool_dec(lambda expression: {"value": 4}, name="calculator", description="计算"))
+    import app.api.routes.agent as ar
+
+    monkeypatch.setattr(ar, "default_registry", lambda db_, version_id=None: reg)
+    monkeypatch.setattr(
+        ar,
+        "get_gateway",
+        lambda: FakeGateway(
+            [
+                {"tool_calls": [call("c1", "calculator", expression="2+2")]},
+                {"content": "等于 4"},
+            ]
+        ),
+    )
+
+    r = client.post("/api/agent/stream", json={"task": "算 2+2"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    events = {}
+    final = None
+    for block in r.text.split("\n\n"):
+        if not block.strip():
+            continue
+        lines = block.split("\n")
+        etype = next((ln[7:] for ln in lines if ln.startswith("event: ")), None)
+        data = next((ln[6:] for ln in lines if ln.startswith("data: ")), None)
+        if etype:
+            events[etype] = events.get(etype, 0) + 1
+            if etype == "run_final":
+                final = json_mod.loads(data)
+    assert events.get("run_started") == 1
+    assert events.get("tool_returned") == 1
+    assert events.get("run_completed") == 1
+    assert final and final["status"] == "completed" and final["final_content"] == "等于 4"

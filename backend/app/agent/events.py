@@ -149,3 +149,25 @@ class _Timer:
             data=self.data,
             duration_ms=int((time.perf_counter() - self._t0) * 1000),
         )
+
+
+class QueueSink:
+    """线程安全的队列 sink：后台线程跑 Agent，SSE 生成器消费事件。"""
+
+    def __init__(self) -> None:
+        import queue
+
+        self.q: queue.Queue = queue.Queue()
+        self.closed = False
+
+    def on_event(self, event: Event) -> None:
+        self.q.put(event)
+
+    def drain(self) -> list[Event]:
+        out = []
+        while True:
+            try:
+                out.append(self.q.get_nowait())
+            except Exception:  # queue.Empty
+                break
+        return out

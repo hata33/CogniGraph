@@ -138,7 +138,6 @@ class FaithfulnessEvaluator(_LLMMixin):
         if not ctx:
             return Score(self.type, 0.0, {"skipped": "no retrieval context in trace"}, passed=None)
         text = str(output)
-        gw = self._resolve_gateway() if self.gateway is None else self.gateway
 
         context = "\n\n".join(ctx)
         # 1) 提取 truths
@@ -200,7 +199,8 @@ class AnswerRelevancyEvaluator(_LLMMixin):
             self,
             "问题："
             + str(case.input)
-            + '\n\n判断回答中的每句话是否与回答该问题相关（yes/no，跑题/寒暄/冗余算 no）。\n\n回答句子：\n{items}\n\n只输出 JSON：{{"verdicts": [true|false, ...]}}',
+            + "\n\n判断回答中的每句话是否与回答该问题相关（yes/no，跑题/寒暄/冗余算 no）。"
+            + '\n\n回答句子：\n{items}\n\n只输出 JSON：{{"verdicts": [true|false, ...]}}',
             stmts,
         )
         if err:
@@ -231,7 +231,8 @@ class ContextualRelevancyEvaluator(_LLMMixin):
             self,
             "问题："
             + str(case.input)
-            + '\n\n逐句判断是否与该问题相关（yes/no）。\n\n句子：\n{items}\n\n只输出 JSON：{{"verdicts": [true|false, ...]}}',
+            + "\n\n逐句判断是否与该问题相关（yes/no）。"
+            + '\n\n句子：\n{items}\n\n只输出 JSON：{{"verdicts": [true|false, ...]}}',
             sents,
         )
         if err:
@@ -264,7 +265,8 @@ class ContextualRecallEvaluator(_LLMMixin):
             self,
             "参考上下文：\n"
             + context
-            + '\n\n逐条判断标准答案中的每句话是否能由参考上下文推导/佐证（yes/no）。\n\n标准答案句子：\n{items}\n\n只输出 JSON：{{"verdicts": [true|false, ...]}}',
+            + "\n\n逐条判断标准答案中的每句话是否能由参考上下文推导/佐证（yes/no）。"
+            + '\n\n标准答案句子：\n{items}\n\n只输出 JSON：{{"verdicts": [true|false, ...]}}',
             sents,
         )
         if err:
@@ -291,7 +293,9 @@ class ContextualPrecisionEvaluator(_LLMMixin):
         texts = [str(h.get("content") or "")[:600] for h in hits]
         numbered = "\n".join(f"{i + 1}. {t}" for i, t in enumerate(texts))
         data, err = self._ask(
-            f'问题：{case.input}\n标准答案：{case.expected}\n\n逐块判断该文本块是否对回答此问题有用（yes/no）。\n\n文本块：\n{numbered}\n\n只输出 JSON：{{"verdicts": [true|false, ...]}}'
+            f"问题：{case.input}\n标准答案：{case.expected}"
+            + "\n\n逐块判断该文本块是否对回答此问题有用（yes/no）。"
+            + f'\n\n文本块：\n{numbered}\n\n只输出 JSON：{{"verdicts": [true|false, ...]}}'
         )
         if err:
             return err
@@ -323,7 +327,8 @@ class GEvalEvaluator(_LLMMixin):
     def score(self, case: Case, output: Any, *, trace: dict[str, Any] | None = None) -> Score:
         # Step 1: CoT 评估步骤
         data, err = self._ask(
-            f'你要评估一个 LLM 回答的质量。评估维度：{self.criteria}\n问题：{case.input}\n标准答案：{case.expected}\n\n给出 3-5 条具体的评估步骤（做什么检查）。\n只输出 JSON：{{"steps": ["...", ...]}}'
+            f"你要评估一个 LLM 回答的质量。评估维度：{self.criteria}\n问题：{case.input}\n标准答案：{case.expected}"
+            + '\n\n给出 3-5 条具体的评估步骤（做什么检查）。\n只输出 JSON：{{"steps": ["...", ...]}}'
         )
         if err:
             return err
@@ -382,7 +387,7 @@ class ToolCorrectnessEvaluator:
             score = max(0.0, 1.0 - penalty / max(len(exp_set), 1))
         detail = {"called": called, "missing": missing, "surplus": surplus}
         if self.match_mode == "order" and not missing and not surplus:
-            correct_order = sum(1 for a, b in zip(self.expected_tools, called) if a == b)
+            correct_order = sum(1 for a, b in zip(self.expected_tools, called, strict=False) if a == b)
             order_score = correct_order / len(self.expected_tools)
             score = 0.5 * score + 0.5 * order_score
             detail["order_score"] = round(order_score, 3)
