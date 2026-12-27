@@ -33,7 +33,7 @@ class EvaluatorIn(BaseModel):
 class ExperimentIn(BaseModel):
     dataset_id: str
     label: str = ""
-    target_type: str = Field("rag", pattern="^(rag|agent|function|lightrag|unified)$")
+    target_type: str = Field("rag", pattern="^(rag|rag_qa|agent|function|lightrag|unified)$")
     target_config: dict = Field(default_factory=dict)
     evaluators: list[EvaluatorIn] = Field(min_length=1)
     repeat: int = Field(1, ge=1, le=5)

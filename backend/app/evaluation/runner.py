@@ -34,6 +34,15 @@ def run_experiment(
     exp_id = experiment_id or f"exp_{uuid.uuid4().hex[:10]}"
     if not config.evaluators:
         raise ValueError("config.evaluators is empty")
+    # V0.9.1：指标适用范围前置校验——检索目标不能配 faithfulness 等问答指标
+    # （修复"chunk_id 列表被 str() 当答案喂给 LLM 指标"的输入类型错误）
+    from app.evaluation.targets import validate_metric_target
+
+    matrix_errors: list[str] = []
+    for spec in config.evaluators:
+        matrix_errors.extend(validate_metric_target(config.target_type, spec.type))
+    if matrix_errors:
+        raise ValueError(f"metric/target mismatch: {matrix_errors}")
     provider_exec = None
     if config.provider != "native":
         # 官方框架（deepeval）等非自研引擎：走统一 Provider 协议，实验 B 的对照路径
@@ -117,6 +126,38 @@ def _tools_called(trace: dict[str, Any]) -> list[str]:
     ]
 
 
+def _case_status(scores: list, target_error: str | None) -> tuple[str, bool]:
+    """从指标状态推导 Case 四态（V0.9.1 修复：skipped/error 不再冒充通过）。
+
+    规则（优先级从高到低）：
+    - target_error → error（被测对象都没跑成）
+    - 任一指标 passed=False → failed
+    - 任一指标 error（score.detail.error 且无 passed 判定）→ error
+    - 无任何有效判定（全 skipped）→ skipped
+    - 有有效判定且全通过，但存在 skipped → partial（通过但覆盖不全）
+    - 其余 → passed
+    """
+    if target_error:
+        return "error", False
+    has_failed = any(s.passed is False for s in scores)
+    if has_failed:
+        return "failed", False
+    # 指标 error 态：detail.status=error（provider 路径）或 detail 含 error 键（原生路径）
+    has_error = any(
+        s.passed is None and ((s.detail or {}).get("status") == "error" or "error" in (s.detail or {}))
+        for s in scores
+    )
+    if has_error:
+        return "error", False
+    has_valid = any(s.passed is not None for s in scores)
+    if not has_valid:
+        return "skipped", False
+    has_skipped = any(s.passed is None for s in scores)
+    if has_skipped:
+        return "partial", True
+    return "passed", True
+
+
 def _run_case(db: Session, target, config: ExperimentConfig, case, provider_exec=None) -> CaseResult:
     """单个 case：repeat 重试至通过或用尽，取最后一次结果。"""
     last: CaseResult | None = None
@@ -128,12 +169,13 @@ def _run_case(db: Session, target, config: ExperimentConfig, case, provider_exec
 
             out = TargetOutput(output=None, trace={}, latency_ms=0, error=f"{type(e).__name__}: {e}")
         scores = _score_case(config, case, out, provider_exec)
-        passed = all(s.passed is not False for s in scores) and out.error is None
+        status, passed = _case_status(scores, out.error)
         last = CaseResult(
             case_id=case.id,
             output=out.output,
             scores=scores,
             passed=passed,
+            status=status,
             attribution=attribute(config.target_type, case, out.output, out.trace, passed, out.error),
             latency_ms=out.latency_ms,
             trace=out.trace,
@@ -171,7 +213,10 @@ def _run_parallel(db: Session, dataset: Dataset, config: ExperimentConfig, provi
 
 def _aggregate(exp_id: str, dataset: Dataset, config: ExperimentConfig, results: list[CaseResult]) -> ExperimentResult:
     n = len(results)
-    passed_n = sum(1 for r in results if r.passed)
+    status_counts = {"passed": 0, "failed": 0, "skipped": 0, "error": 0, "partial": 0}
+    for r in results:
+        status_counts[r.status] = status_counts.get(r.status, 0) + 1
+    passed_n = status_counts["passed"] + status_counts["partial"]
     all_scores = [s for r in results for s in r.scores]
     per_evaluator: dict[str, float] = {}
     for s in all_scores:
@@ -205,6 +250,7 @@ def _aggregate(exp_id: str, dataset: Dataset, config: ExperimentConfig, results:
         dataset_id=dataset.id,
         n_cases=n,
         n_passed=passed_n,
+        # 历史兼容字段：通过率 = (passed+partial)/n；正确解读请用 valid_pass_rate + eval_coverage
         pass_rate=passed_n / n if n else 0.0,
         mean_score=sum(r.weighted_score for r in results) / n if n else 0.0,
         per_evaluator=per_evaluator,
@@ -213,6 +259,10 @@ def _aggregate(exp_id: str, dataset: Dataset, config: ExperimentConfig, results:
         latency_p50_ms=_percentile(latencies, 0.5),
         latency_p95_ms=_percentile(latencies, 0.95),
         case_results=results,
+        n_failed=status_counts["failed"],
+        n_skipped=status_counts["skipped"],
+        n_error=status_counts["error"],
+        n_partial=status_counts["partial"],
     )
 
 

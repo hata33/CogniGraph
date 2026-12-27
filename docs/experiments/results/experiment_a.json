@@ -1,247 +1,276 @@
 {
-  "experiment": "A: native vs lightrag retrieval",
-  "dataset": "enterprise-risk-60 (60 cases, fictional)",
-  "comparability_note": "native 与 lightrag 的 hit 内容可比（证据命中率、来源、延迟）；分数量纲不可比——native 为 RRF 融合分，lightrag 为内部权重。contains 指标按证据文本片段命中比例判定（all_required=False，ratio≥0.5 通过）。",
+  "experiment": "A: native vs lightrag retrieval (eval protocol v2)",
+  "dataset": "enterprise-risk-54（60 题剔除 6 道无答案题后参与检索实验）",
+  "eval_protocol": "v2（V0.9.1）：document_recall（期望文档 slug 命中）+ evidence_recall（期望证据数字+实体共现片段命中≥50%）。负样本已验证：错误企业的相同数值不命中。v1（contains @ expected_answer）因无法区分证据来源已废弃，其结果存于 experiment_a_v1_baseline.json。",
+  "comparability_note": "native 与 lightrag 的命中内容可比（证据/来源/延迟）；分数量纲不可比。document_recall 仅 native 适用（lightrag 来源粒度不同，只跑 evidence_recall）。",
   "results": {
     "A1-native-bm25": {
       "status": "ok",
-      "pass_rate": 0.25,
-      "mean_score": 0.25,
-      "p50_ms": 1,
-      "p95_ms": 2,
+      "valid_pass_rate": 0.5,
+      "eval_coverage": 1.0,
+      "status_counts": {
+        "passed": 27,
+        "failed": 27,
+        "skipped": 0,
+        "error": 0,
+        "partial": 0
+      },
+      "per_evaluator": {
+        "document_recall": 0.9012351851851852,
+        "evidence_recall": 0.5691351851851851
+      },
+      "p50_ms": 3,
+      "p95_ms": 5,
       "per_tag": {
         "直接事实查询": {
-          "pass_rate": 0.8,
-          "mean_score": 0.8,
+          "pass_rate": 0.9,
+          "mean_score": 0.975,
           "n": 10
         },
         "easy": {
-          "pass_rate": 0.8,
-          "mean_score": 0.8,
-          "n": 10
+          "pass_rate": 0.8888888888888888,
+          "mean_score": 0.9722222222222222,
+          "n": 9
         },
         "medium": {
-          "pass_rate": 0.25,
-          "mean_score": 0.25,
-          "n": 24
+          "pass_rate": 0.5263157894736842,
+          "mean_score": 0.7719289473684211,
+          "n": 19
         },
         "同义改写查询": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.5,
+          "mean_score": 0.779165,
           "n": 10
         },
         "hard": {
-          "pass_rate": 0.038461538461538464,
-          "mean_score": 0.038461538461538464,
+          "pass_rate": 0.34615384615384615,
+          "mean_score": 0.6262826923076923,
           "n": 26
         },
         "多跳关系查询": {
-          "pass_rate": 0.1,
-          "mean_score": 0.1,
+          "pass_rate": 0.8,
+          "mean_score": 0.8625,
           "n": 10
         },
         "跨文档综合查询": {
           "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "mean_score": 0.47833500000000007,
           "n": 10
         },
         "数值计算和规则判断": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.3,
+          "mean_score": 0.575,
           "n": 10
         },
         "无答案及冲突证据问题": {
-          "pass_rate": 0.6,
-          "mean_score": 0.6,
-          "n": 10
+          "pass_rate": 0.5,
+          "mean_score": 0.75,
+          "n": 4
         }
       },
-      "attribution": {
-        "none": 15,
-        "unknown": 45
-      },
-      "wall_s": 0.2,
-      "n": 60
+      "wall_s": 0.3,
+      "n": 54
     },
     "A2-native-vector": {
       "status": "ok",
-      "pass_rate": 0.2333,
-      "mean_score": 0.2333,
-      "p50_ms": 2,
-      "p95_ms": 2,
+      "valid_pass_rate": 0.4444,
+      "eval_coverage": 1.0,
+      "status_counts": {
+        "passed": 24,
+        "failed": 30,
+        "skipped": 0,
+        "error": 0,
+        "partial": 0
+      },
+      "per_evaluator": {
+        "document_recall": 0.7191351851851852,
+        "evidence_recall": 0.4962962962962963
+      },
+      "p50_ms": 3,
+      "p95_ms": 5,
       "per_tag": {
         "直接事实查询": {
-          "pass_rate": 0.7,
-          "mean_score": 0.7,
+          "pass_rate": 0.8,
+          "mean_score": 0.875,
           "n": 10
         },
         "easy": {
-          "pass_rate": 0.7,
-          "mean_score": 0.7,
-          "n": 10
+          "pass_rate": 0.7777777777777778,
+          "mean_score": 0.8611111111111112,
+          "n": 9
         },
         "medium": {
-          "pass_rate": 0.25,
-          "mean_score": 0.25,
-          "n": 24
+          "pass_rate": 0.3684210526315789,
+          "mean_score": 0.5394736842105263,
+          "n": 19
         },
         "同义改写查询": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.3,
+          "mean_score": 0.4625,
           "n": 10
         },
         "hard": {
-          "pass_rate": 0.038461538461538464,
-          "mean_score": 0.038461538461538464,
+          "pass_rate": 0.38461538461538464,
+          "mean_score": 0.5698711538461538,
           "n": 26
         },
         "多跳关系查询": {
-          "pass_rate": 0.1,
-          "mean_score": 0.1,
+          "pass_rate": 0.8,
+          "mean_score": 0.8625,
           "n": 10
         },
         "跨文档综合查询": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.1,
+          "mean_score": 0.38166500000000003,
           "n": 10
         },
         "数值计算和规则判断": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.2,
+          "mean_score": 0.4,
           "n": 10
         },
         "无答案及冲突证据问题": {
-          "pass_rate": 0.6,
-          "mean_score": 0.6,
-          "n": 10
+          "pass_rate": 0.5,
+          "mean_score": 0.75,
+          "n": 4
         }
       },
-      "attribution": {
-        "none": 14,
-        "unknown": 46
-      },
-      "wall_s": 0.1,
-      "n": 60
+      "wall_s": 0.2,
+      "n": 54
     },
     "A3-native-hybrid": {
       "status": "ok",
-      "pass_rate": 0.25,
-      "mean_score": 0.25,
-      "p50_ms": 2,
-      "p95_ms": 3,
+      "valid_pass_rate": 0.4444,
+      "eval_coverage": 1.0,
+      "status_counts": {
+        "passed": 24,
+        "failed": 30,
+        "skipped": 0,
+        "error": 0,
+        "partial": 0
+      },
+      "per_evaluator": {
+        "document_recall": 0.8086425925925925,
+        "evidence_recall": 0.5320981481481482
+      },
+      "p50_ms": 3,
+      "p95_ms": 5,
       "per_tag": {
         "直接事实查询": {
           "pass_rate": 0.8,
-          "mean_score": 0.8,
+          "mean_score": 0.95,
           "n": 10
         },
         "easy": {
-          "pass_rate": 0.8,
-          "mean_score": 0.8,
-          "n": 10
+          "pass_rate": 0.7777777777777778,
+          "mean_score": 0.9444444444444444,
+          "n": 9
         },
         "medium": {
-          "pass_rate": 0.25,
-          "mean_score": 0.25,
-          "n": 24
+          "pass_rate": 0.42105263157894735,
+          "mean_score": 0.6403500000000001,
+          "n": 19
         },
         "同义改写查询": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.3,
+          "mean_score": 0.529165,
           "n": 10
         },
         "hard": {
-          "pass_rate": 0.038461538461538464,
-          "mean_score": 0.038461538461538464,
+          "pass_rate": 0.34615384615384615,
+          "mean_score": 0.5974365384615384,
           "n": 26
         },
         "多跳关系查询": {
-          "pass_rate": 0.1,
-          "mean_score": 0.1,
+          "pass_rate": 0.8,
+          "mean_score": 0.8625,
           "n": 10
         },
         "跨文档综合查询": {
           "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "mean_score": 0.42833499999999997,
           "n": 10
         },
         "数值计算和规则判断": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.3,
+          "mean_score": 0.55,
           "n": 10
         },
         "无答案及冲突证据问题": {
-          "pass_rate": 0.6,
-          "mean_score": 0.6,
-          "n": 10
+          "pass_rate": 0.5,
+          "mean_score": 0.75,
+          "n": 4
         }
       },
-      "attribution": {
-        "none": 15,
-        "unknown": 45
-      },
       "wall_s": 0.2,
-      "n": 60
+      "n": 54
     },
     "A4-native-hybrid-rerank": {
       "status": "ok",
-      "pass_rate": 0.2,
-      "mean_score": 0.2,
-      "p50_ms": 2,
-      "p95_ms": 3,
+      "valid_pass_rate": 0.2963,
+      "eval_coverage": 1.0,
+      "status_counts": {
+        "passed": 16,
+        "failed": 38,
+        "skipped": 0,
+        "error": 0,
+        "partial": 0
+      },
+      "per_evaluator": {
+        "document_recall": 0.5987648148148148,
+        "evidence_recall": 0.346912962962963
+      },
+      "p50_ms": 3,
+      "p95_ms": 5,
       "per_tag": {
         "直接事实查询": {
-          "pass_rate": 0.6,
-          "mean_score": 0.6,
+          "pass_rate": 0.5,
+          "mean_score": 0.525,
           "n": 10
         },
         "easy": {
-          "pass_rate": 0.6,
-          "mean_score": 0.6,
-          "n": 10
+          "pass_rate": 0.4444444444444444,
+          "mean_score": 0.4722222222222222,
+          "n": 9
         },
         "medium": {
-          "pass_rate": 0.25,
-          "mean_score": 0.25,
-          "n": 24
+          "pass_rate": 0.47368421052631576,
+          "mean_score": 0.6403500000000001,
+          "n": 19
         },
         "同义改写查询": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.5,
+          "mean_score": 0.679165,
           "n": 10
         },
         "hard": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.11538461538461539,
+          "mean_score": 0.3506403846153846,
           "n": 26
         },
         "多跳关系查询": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.3,
+          "mean_score": 0.4125,
           "n": 10
         },
         "跨文档综合查询": {
           "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "mean_score": 0.33666500000000005,
           "n": 10
         },
         "数值计算和规则判断": {
-          "pass_rate": 0.0,
-          "mean_score": 0.0,
+          "pass_rate": 0.2,
+          "mean_score": 0.4,
           "n": 10
         },
         "无答案及冲突证据问题": {
-          "pass_rate": 0.6,
-          "mean_score": 0.6,
-          "n": 10
+          "pass_rate": 0.25,
+          "mean_score": 0.5,
+          "n": 4
         }
       },
-      "attribution": {
-        "none": 12,
-        "unknown": 48
-      },
       "wall_s": 0.2,
-      "n": 60
+      "n": 54
     },
     "A5-lightrag-naive": {
       "status": "skipped",

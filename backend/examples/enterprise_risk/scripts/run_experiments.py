@@ -51,11 +51,15 @@ LIGHTRAG_PLANS = [
     {"label": "A9-lightrag-mix", "target": "unified", "config": {"provider": "lightrag", "mode": "mix"}},
 ]
 
+# V0.9.1 证据级评估（修复：此前用 expected_answer 做 contains，错误企业的相同数值也会命中）
+# - document_recall：期望文档（稳定 slug）是否在检索来源
+# - evidence_recall：期望证据的数字+实体共现片段是否被召回
 EVIDENCE_METRICS = [
-    {"type": "contains", "params": {"all_required": False}},
+    {"type": "document_recall", "params": {}},
+    {"type": "evidence_recall", "params": {"min_ratio": 0.5}},
 ]
 EVIDENCE_METRICS_LIGHT = [
-    {"type": "contains", "params": {"all_required": False}},
+    {"type": "evidence_recall", "params": {"min_ratio": 0.5}},
 ]
 
 
@@ -64,21 +68,29 @@ def _load_dataset_rows() -> list[dict]:
 
 
 def _make_case_rows(rows: list[dict]) -> list[dict]:
-    """JSONL → evaluation Case 行（保留 category 作为 tag，供 per_tag 聚合）。"""
-    return [
-        {
-            "id": r["case_id"],
-            "input": r["question"],
-            "expected": r["expected_answer"],
-            "tags": [r["category"], r["difficulty"]],
-            "metadata": {
-                "expected_evidence": r["expected_evidence"],
-                "expected_document_ids": r["expected_document_ids"],
-                "review_status": r["metadata"].get("review_status"),
-            },
-        }
-        for r in rows
-    ]
+    """JSONL → evaluation Case 行（保留 category 作为 tag，供 per_tag 聚合）。
+
+    V0.9.1：无答案题（refusal_expected）剔出检索实验——拒答能力需要问答级
+    实验单独评估，留在检索集里只会系统性拉低 pass_rate 且无信息量。
+    """
+    out = []
+    for r in rows:
+        if r["metadata"].get("refusal_expected"):
+            continue
+        out.append(
+            {
+                "id": r["case_id"],
+                "input": r["question"],
+                "expected": r["expected_answer"],
+                "tags": [r["category"], r["difficulty"]],
+                "metadata": {
+                    "expected_evidence": r["expected_evidence"],
+                    "expected_document_ids": r["expected_document_ids"],
+                    "review_status": r["metadata"].get("review_status"),
+                },
+            }
+        )
+    return out
 
 
 def _check_llm_available() -> bool:
@@ -99,16 +111,22 @@ def _graph_ready(db, index_name: str) -> bool:
 
 
 def run_a(args) -> int:
-    """实验 A：检索对照。证据命中 = expected_evidence 的关键内容出现在召回文本里。"""
-    from sqlalchemy.orm import sessionmaker
+    """实验 A：检索对照（V0.9.1 证据级评估协议）。
 
+    评估协议 v2（本次修复）：
+    - document_recall（native 专属）：期望文档 slug 在检索来源中 → 1.0
+    - evidence_recall：期望证据的 数字+邻近实体 共现片段命中 ≥50%
+    无答案题（refusal_expected）剔除——拒答需问答级实验单独评估。
+    旧协议（contains @ expected_answer）结果保留在 results/experiment_a_v1_baseline.json。
+    """
     from app.core.db import SessionLocal
     from app.evaluation.runner import run_experiment
     from app.evaluation.schemas import Case, Dataset, EvaluatorSpec, ExperimentConfig
 
     rows = _load_dataset_rows()
-    cases = [Case(**c) for c in _make_case_rows(rows)]
-    dataset = Dataset(id="exp-a-retrieval", name="enterprise-risk-60", cases=cases)
+    case_rows = _make_case_rows(rows)
+    cases = [Case(**c) for c in case_rows]
+    dataset = Dataset(id="exp-a-retrieval", name=f"enterprise-risk-{len(cases)}", cases=cases)
 
     plans = [*NATIVE_PLANS]
     if args.graph_index:
@@ -123,7 +141,6 @@ def run_a(args) -> int:
             target_cfg = dict(plan["config"])
             if target_cfg.get("provider") == "lightrag":
                 target_cfg["index_name"] = args.graph_index or "risk-graph"
-                # local/global/hybrid/mix 关键词抽取需 LLM；无密钥 → 目标报错按 case 记 error
                 if not llm_ok:
                     results[plan["label"]] = {"status": "skipped", "reason": "no LLM key: keyword extraction unavailable"}
                     continue
@@ -144,12 +161,20 @@ def run_a(args) -> int:
                 res = run_experiment(db, dataset, cfg, experiment_id=f"a-{plan['label']}-{uuid.uuid4().hex[:6]}")
                 results[plan["label"]] = {
                     "status": "ok",
-                    "pass_rate": round(res.pass_rate, 4),
-                    "mean_score": round(res.mean_score, 4),
+                    # V0.9.1 四态口径：解读用 valid_pass_rate + eval_coverage
+                    "valid_pass_rate": round(res.valid_pass_rate, 4) if res.valid_pass_rate is not None else None,
+                    "eval_coverage": round(res.eval_coverage, 4),
+                    "status_counts": {
+                        "passed": res.n_passed,
+                        "failed": res.n_failed,
+                        "skipped": res.n_skipped,
+                        "error": res.n_error,
+                        "partial": res.n_partial,
+                    },
+                    "per_evaluator": res.per_evaluator,
                     "p50_ms": res.latency_p50_ms,
                     "p95_ms": res.latency_p95_ms,
                     "per_tag": res.per_tag,
-                    "attribution": res.attribution_counts,
                     "wall_s": round(time.perf_counter() - t0, 1),
                     "n": res.n_cases,
                 }
@@ -159,12 +184,16 @@ def run_a(args) -> int:
         db.close()
 
     payload = {
-        "experiment": "A: native vs lightrag retrieval",
-        "dataset": "enterprise-risk-60 (60 cases, fictional)",
+        "experiment": "A: native vs lightrag retrieval (eval protocol v2)",
+        "dataset": f"enterprise-risk-{len(cases)}（60 题剔除 {60 - len(cases)} 道无答案题后参与检索实验）",
+        "eval_protocol": (
+            "v2（V0.9.1）：document_recall（期望文档 slug 命中）+ evidence_recall"
+            "（期望证据数字+实体共现片段命中≥50%）。负样本已验证：错误企业的相同数值不命中。"
+            "v1（contains @ expected_answer）因无法区分证据来源已废弃，其结果存于 experiment_a_v1_baseline.json。"
+        ),
         "comparability_note": (
-            "native 与 lightrag 的 hit 内容可比（证据命中率、来源、延迟）；"
-            "分数量纲不可比——native 为 RRF 融合分，lightrag 为内部权重。"
-            "contains 指标按证据文本片段命中比例判定（all_required=False，ratio≥0.5 通过）。"
+            "native 与 lightrag 的命中内容可比（证据/来源/延迟）；分数量纲不可比。"
+            "document_recall 仅 native 适用（lightrag 来源粒度不同，只跑 evidence_recall）。"
         ),
         "results": results,
     }

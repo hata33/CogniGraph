@@ -234,7 +234,7 @@ def test_compare_experiments():
             n_passed=p,
             pass_rate=rate,
             mean_score=score,
-            per_evaluator={"exact_match": score},
+            per_evaluator={"contains": score},
             per_tag={},
             attribution_counts={"none": p} if p else {"low_rank": n - p},
             latency_p50_ms=100,
@@ -248,7 +248,7 @@ def test_compare_experiments():
     rows = {r["label"]: r for r in c["rows"]}
     assert rows["baseline"]["pass_rate_gap"] == -0.25
     assert rows["hybrid"]["pass_rate_gap"] == 0.0
-    assert c["per_evaluator"]["exact_match"] == {"baseline": 0.5, "hybrid": 0.7}
+    assert c["per_evaluator"]["contains"] == {"baseline": 0.5, "hybrid": 0.7}
     with pytest.raises(ValueError):
         compare_experiments([])
 
@@ -336,13 +336,13 @@ def test_compare_endpoint_logic(db, gateway):
     )
     for mode in ("bm25", "vector"):
         cfg = ExperimentConfig(
-            target_type="rag", target_config={"mode": mode, "top_k": 2}, evaluators=[EvaluatorSpec(type="exact_match")]
+            target_type="rag", target_config={"mode": mode, "top_k": 2}, evaluators=[EvaluatorSpec(type="contains")]
         )
         svc.run_and_save(db, d["id"], cfg, label=mode)
     exps = svc.list_experiments(db)
     assert len(exps) == 2
     r = svc.compare(db, [e["experiment_id"] for e in exps], labels=["BM25", "Vector"])
-    assert r["n_experiments"] == 2 and set(r["per_evaluator"]["exact_match"]) == {"BM25", "Vector"}
+    assert r["n_experiments"] == 2 and set(r["per_evaluator"]["contains"]) == {"BM25", "Vector"}
     with pytest.raises(svc.EvaluationError, match="at least 2"):
         svc.compare(db, [exps[0]["experiment_id"]])
 
@@ -379,7 +379,7 @@ def test_eval_api_flow(client, db, gateway):
             "label": "bm25",
             "target_type": "rag",
             "target_config": {"mode": "bm25", "top_k": 2},
-            "evaluators": [{"type": "exact_match"}],
+            "evaluators": [{"type": "contains"}],
         },
     )
     assert r1.status_code == 200, r1.text
@@ -390,7 +390,7 @@ def test_eval_api_flow(client, db, gateway):
             "label": "hybrid",
             "target_type": "rag",
             "target_config": {"mode": "hybrid", "top_k": 2},
-            "evaluators": [{"type": "exact_match"}],
+            "evaluators": [{"type": "contains"}],
         },
     )
     e1 = r1.json()["experiment_id"]
@@ -405,7 +405,7 @@ def test_eval_api_flow(client, db, gateway):
     assert (
         client.post(
             "/api/eval/experiments/run",
-            json={"dataset_id": "ds_nope", "target_type": "rag", "evaluators": [{"type": "exact_match"}]},
+            json={"dataset_id": "ds_nope", "target_type": "rag", "evaluators": [{"type": "contains"}]},
         ).status_code
         == 404
     )
@@ -414,7 +414,7 @@ def test_eval_api_flow(client, db, gateway):
     assert (
         client.post(
             "/api/eval/experiments/run",
-            json={"dataset_id": d["dataset_id"], "target_type": "rag", "evaluators": [{"type": "exact_match"}]},
+            json={"dataset_id": d["dataset_id"], "target_type": "rag", "evaluators": [{"type": "contains"}]},
         ).status_code
         == 404
     )
@@ -550,7 +550,7 @@ def test_human_review(db, gateway):
     _seed(db, gateway)
     d = svc.create_dataset(db, name="hr", cases=[{"id": "c1", "input": "资产负债率", "expected": [1]}])
     cfg = ExperimentConfig(
-        target_type="rag", target_config={"mode": "hybrid", "top_k": 2}, evaluators=[EvaluatorSpec(type="exact_match")]
+        target_type="rag", target_config={"mode": "hybrid", "top_k": 2}, evaluators=[EvaluatorSpec(type="contains")]
     )
     out = svc.run_and_save(db, d["dataset_id"], cfg)
     eid = out["experiment_id"]
@@ -579,7 +579,7 @@ def test_dataset_versioning(db, gateway):
         ],
     )
     cfg = ExperimentConfig(
-        target_type="rag", target_config={"mode": "bm25", "top_k": 2}, evaluators=[EvaluatorSpec(type="exact_match")]
+        target_type="rag", target_config={"mode": "bm25", "top_k": 2}, evaluators=[EvaluatorSpec(type="contains")]
     )
     r1 = svc.run_and_save(db, d1["dataset_id"], cfg, label="v1")
 

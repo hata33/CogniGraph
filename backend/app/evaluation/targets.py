@@ -236,9 +236,116 @@ class UnifiedRetrievalTarget(Target):
         )
 
 
+# ---------- RAG QA（V0.9.1：检索 + 生成的完整问答目标） ----------
+
+
+class RagQATarget(Target):
+    """问答目标：检索 → 生成最终答案（区别于 RagTarget 的纯检索）。
+
+    V0.9.1 修复的问题：此前前端选 DeepEval + target_type=rag 时，RagTarget 返回
+    的 chunk_id 列表被 str() 后当"回答"喂给 faithfulness——把检索目标混进问答指标。
+
+    output = 生成的答案文本；trace = hits（供 evidence/document_recall）+ answer 元数据。
+    无模型密钥 → TargetError（生成不可降级，检索可用但答案无从谈起）。
+    """
+
+    type = "rag_qa"
+
+    def __init__(self, db: Session, config: dict[str, Any] | None = None) -> None:
+        self.db = db
+        self.config = config or {}
+
+    def run(self, case_input: Any) -> TargetOutput:
+        import time as _time
+
+        from app.llm.router import NoModelAvailable
+        from app.rag.service import search as rag_search
+
+        t0 = _time.perf_counter()
+        try:
+            r = rag_search(
+                self.db,
+                str(case_input),
+                mode=self.config.get("mode", "hybrid"),
+                top_k=self.config.get("top_k", 5),
+                category=self.config.get("category"),
+                index_name=self.config.get("index_name", "default"),
+                rerank=self.config.get("rerank", True),
+                with_context=True,
+            )
+            from app.api.routes.llm import get_gateway
+
+            prompt = (
+                "根据以下参考资料回答问题。回答只依据资料内容，资料不足时明确说明，"
+                "并标注来源编号（如 [1]）。\n\n参考资料：\n"
+                + (r.get("context") or "")
+                + f"\n\n问题：{case_input}\n\n回答："
+            )
+            answer = get_gateway().chat(
+                [{"role": "user", "content": prompt}], task=self.config.get("task", "agent"), temperature=0.2
+            )
+            latency = int((_time.perf_counter() - t0) * 1000)
+            return TargetOutput(
+                output=getattr(answer, "content", None),
+                trace={
+                    "hits": r["hits"],
+                    "trace": r["trace"],
+                    "retrieval_latency_ms": r["trace"].get("returned"),
+                    "answer_model": getattr(answer, "model", None),
+                },
+                latency_ms=latency,
+            )
+        except NoModelAvailable as e:
+            raise TargetError(f"rag_qa requires a model: {e}") from e
+
+
+# ---------- 指标适用范围（V0.9.1：Target × 指标矩阵） ----------
+
+# 检索目标（输出=命中列表/文本集合）
+RETRIEVAL_TARGETS = {"rag", "lightrag", "unified"}
+# 问答目标（输出=生成的答案文本）
+QA_TARGETS = {"rag_qa", "agent", "function"}
+
+# 各指标的适用目标集：不在集合内的组合在 run_experiment 前置校验拒绝。
+METRIC_TARGET_MATRIX: dict[str, set[str]] = {
+    # 检索质量系（需要 hits/trace 排名）
+    "ranking": {"rag", "unified", "lightrag"},
+    "ndcg": {"rag", "unified"},
+    "document_recall": {"rag", "unified", "lightrag"},
+    "evidence_recall": {"rag", "unified", "lightrag", "rag_qa"},
+    # 问答质量系（需要答案文本）
+    "faithfulness": {"rag_qa", "agent"},
+    "answer_relevancy": {"rag_qa", "agent"},
+    "g_eval": {"rag_qa", "agent", "function"},
+    "llm_judge": {"rag_qa", "agent", "function"},
+    "exact_match": set(QA_TARGETS),
+    "contains": set(QA_TARGETS) | RETRIEVAL_TARGETS,
+    "semantic_similarity": set(QA_TARGETS),
+    # Agent 行为系
+    "tool_correctness": {"agent"},
+    "trajectory": {"agent"},
+    # 上下文系（需要 trace hits + 答案/期望）
+    "contextual_recall": {"rag_qa", "agent", "rag", "unified"},
+    "contextual_precision": {"rag_qa", "agent", "rag", "unified"},
+    "contextual_relevancy": {"rag_qa", "agent", "rag", "unified"},
+    "rule_based": set(QA_TARGETS) | RETRIEVAL_TARGETS,
+}
+
+
+def validate_metric_target(target_type: str, metric: str) -> list[str]:
+    """指标对该目标是否适用。返回错误列表（空=合法）。"""
+    allowed = METRIC_TARGET_MATRIX.get(metric)
+    if allowed is None:
+        return []  # 未登记的指标不做限制（向后兼容自定义评估器）
+    if target_type not in allowed:
+        return [f"metric '{metric}' is not applicable to target_type '{target_type}' (applicable: {sorted(allowed)})"]
+    return []
+
+
 TARGET_TYPES: dict[str, type[Target]] = {
     "function": FunctionTarget,
     "rag": RagTarget,
+    "rag_qa": RagQATarget,
     "agent": AgentTarget,
     "lightrag": LightRAGTarget,
     "unified": UnifiedRetrievalTarget,

@@ -114,7 +114,8 @@ export default function EvaluationLab() {
   const run = () =>
     wrap(async () => {
       if (!runDataset) return
-      // provider=deepeval 时走官方指标集（ranking 是 native 独有，deepeval 不支持）
+      // V0.9.1 指标适用范围：faithfulness/contextual_recall 是问答指标 → rag_qa 目标
+      // （检索目标 rag 只输出 chunk_id，不能把 id 列表当答案喂给 LLM 指标）
       const evaluators: { type: string; params?: Record<string, unknown> }[] =
         provider === 'deepeval'
           ? [
@@ -123,10 +124,11 @@ export default function EvaluationLab() {
             ]
           : [{ type: 'ranking', params: { metric, k: topK } }]
       if (useJudge) evaluators.push({ type: 'llm_judge', params: { criteria: '回答是否正确且完整' } })
+      const targetType = provider === 'deepeval' ? 'rag_qa' : 'rag'
       const r = await evalApi.runExperiment({
         dataset_id: runDataset,
         label: runLabel || `${provider}:${mode}@${new Date().toISOString().slice(5, 16)}`,
-        target_type: 'rag',
+        target_type: targetType,
         target_config: { mode, top_k: topK },
         evaluators,
         provider,
@@ -266,7 +268,7 @@ export default function EvaluationLab() {
           </>
         ) : (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            官方指标：Faithfulness + ContextualRecall（Judge 走 LLM Gateway；无密钥时记 skipped 不计失败）
+            官方指标：Faithfulness + ContextualRecall（问答目标 rag_qa：检索→生成答案再评估；无密钥时记 skipped 不计失败）
           </Typography.Text>
         )}
         <Radio.Group value={useJudge ? 'on' : 'off'} onChange={(e) => setUseJudge(e.target.value === 'on')} options={[

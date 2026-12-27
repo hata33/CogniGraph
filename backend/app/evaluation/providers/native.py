@@ -39,6 +39,8 @@ class NativeProvider:
         "contextual_precision",
         "g_eval",
         "tool_correctness",
+        "document_recall",
+        "evidence_recall",
         "exact_match",
         "contains",
         "rule_based",

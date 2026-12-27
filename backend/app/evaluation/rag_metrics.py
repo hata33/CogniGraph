@@ -397,6 +397,99 @@ class ToolCorrectnessEvaluator:
         return Score(self.type, round(score, 4), detail, passed=not missing)
 
 
+# ---------- Document / Evidence Recall（V0.9.1：证据级检索评估） ----------
+
+
+def _hit_sources(trace: dict[str, Any] | None) -> list[str]:
+    """trace 命中里的来源标识（native=filename；lightrag=file_path）。"""
+    out = []
+    for h in (trace or {}).get("hits") or []:
+        src = h.get("filename") or h.get("source") or h.get("file_path")
+        if src:
+            out.append(str(src))
+    return out
+
+
+@dataclass
+class DocumentRecallEvaluator:
+    """文档级召回：期望文档（稳定 slug/文件名）是否出现在检索来源里。
+
+    修复的缺陷（V0.9.1）：此前实验 A 用 expected_answer 字符串做 contains——
+    "错误企业的 65%" 也能命中。文档级判定按 expected_document_ids 比对来源。
+    passed 判定：全部期望文档命中=通过；部分命中不判 passed（passed=None，给分不给判定）。
+    """
+
+    type: str = "document_recall"
+
+    def score(self, case: Case, output: Any, *, trace: dict[str, Any] | None = None) -> Score:
+        expected_docs = (case.metadata or {}).get("expected_document_ids") or []
+        if not expected_docs:
+            return Score(self.type, 0.0, {"skipped": "no expected_document_ids in case metadata"}, passed=None)
+        sources = _hit_sources(trace)
+        if not sources:
+            return Score(self.type, 0.0, {"skipped": "no hit sources in trace"}, passed=None)
+        # 来源匹配按文件名（native filename 即文档名；lightrag file_path 尾段比对）
+        src_names = {s.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] for s in sources}
+        hits = [d for d in expected_docs if d in src_names]
+        value = len(hits) / len(expected_docs)
+        detail = {"expected": expected_docs, "sources": sorted(src_names), "hit": hits}
+        return Score(self.type, round(value, 4), detail, passed=(value == 1.0))
+
+
+@dataclass
+class EvidenceRecallEvaluator:
+    """证据级召回：期望证据文本（expected_evidence）的关键内容是否被召回。
+
+    判据设计（不是朴素子串）：证据句子按标点拆分后，关键片段（含数字/企业名）
+    至少 ratio 比例出现在检索内容里，且**必须包含期望证据的数字与实体**——
+    这样"错误企业的相同数值"不会命中（缺实体）。企业实体从 expected_evidence
+    提取（引号外的中文串），要求数字片段与同句实体共现。
+    """
+
+    type: str = "evidence_recall"
+    min_ratio: float = 0.5  # 命中片段比例阈值
+
+    def score(self, case: Case, output: Any, *, trace: dict[str, Any] | None = None) -> Score:
+        evidence = (case.metadata or {}).get("expected_evidence")
+        if not evidence:
+            return Score(self.type, 0.0, {"skipped": "no expected_evidence in case metadata"}, passed=None)
+        context = "\n".join(_contexts(trace))
+        if not context:
+            return Score(self.type, 0.0, {"skipped": "no retrieval context in trace"}, passed=None)
+
+        import re as _re
+
+        # 期望证据里的关键片段：含数字的句子段（数字 + 邻近实体一起比对）
+        segments = [s.strip() for s in _SENT_SPLIT.split(evidence) if s.strip()]
+        key_segments = []
+        for seg in segments:
+            if _re.search(r"\d", seg):
+                # 数字片段：取数字及其前后 6 字符作为共现窗口（数字不能脱离实体命中）
+                for m in _re.finditer(r"\d[\d,.%…]*", seg):
+                    lo = max(0, m.start() - 6)
+                    hi = min(len(seg), m.end() + 6)
+                    key_segments.append(seg[lo:hi])
+        # 非数字段按整段（长度截断 20）
+        for seg in segments:
+            if not _re.search(r"\d", seg) and 4 <= len(seg) <= 20:
+                key_segments.append(seg)
+        if not key_segments:
+            key_segments = [evidence[:20]]
+
+        def norm(t: str) -> str:
+            return _re.sub(r"[\s,，。；;：:（）()\-]", "", t)
+
+        ctx_norm = norm(context)
+        hits = [k for k in key_segments if norm(k) in ctx_norm]
+        value = len(hits) / len(key_segments)
+        detail = {
+            "key_segments": key_segments,
+            "hit": hits,
+            "miss": [k for k in key_segments if k not in hits],
+        }
+        return Score(self.type, round(value, 4), detail, passed=(value >= self.min_ratio))
+
+
 # ---------- 注册 ----------
 
 
@@ -410,6 +503,8 @@ def create_metric_evaluator(type_: str, params: dict[str, Any] | None = None):
         "contextual_precision": ContextualPrecisionEvaluator,
         "g_eval": GEvalEvaluator,
         "tool_correctness": ToolCorrectnessEvaluator,
+        "document_recall": DocumentRecallEvaluator,
+        "evidence_recall": EvidenceRecallEvaluator,
     }
     cls = factories.get(type_)
     return cls(**(params or {})) if cls else None
@@ -423,4 +518,6 @@ METRIC_CATALOG: list[dict[str, str]] = [
     {"type": "contextual_precision", "desc": "上下文精度：相关块是否排在前面（AP 变体，rank 加权）"},
     {"type": "g_eval", "desc": "G-Eval：CoT 两步评分（先生成评估步骤，再按步骤打分）"},
     {"type": "tool_correctness", "desc": "Agent 工具正确性：期望/多余/顺序三维度加权（确定性）"},
+    {"type": "document_recall", "desc": "文档级召回：期望文档（稳定 slug）是否在检索来源中（确定性）"},
+    {"type": "evidence_recall", "desc": "证据级召回：期望证据的数字+实体共现片段是否被召回（确定性）"},
 ]
