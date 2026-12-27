@@ -189,10 +189,38 @@ class ExperimentResult:
     latency_p95_ms: int
     case_results: list[CaseResult] = field(default_factory=list)
     # ---- V0.9.1 四态聚合（与指标四态对齐）----
+    protocol: str = "legacy"
+    comparison_key: str = ""
     n_failed: int = 0
     n_skipped: int = 0  # 评估器没跑成的 case（无任何有效评估）
     n_error: int = 0  # 评估器执行异常的 case
     n_partial: int = 0  # 有有效评估且通过，但部分指标 skipped
+
+    @classmethod
+    def from_summary(cls, data: dict[str, Any]) -> ExperimentResult:
+        """旧实验没有互斥状态，不从旧通过率反推缺失数据。"""
+        fields = {k: v for k, v in data.items() if k in cls.__dataclass_fields__ and k != "case_results"}
+        if data.get("protocol") == "v3":
+            for state, count in data["status_counts"].items():
+                fields[f"n_{state}"] = count
+        return cls(**fields)
+
+    @property
+    def rates(self) -> dict[str, Any]:
+        if self.protocol != "v3":
+            return {"protocol": self.protocol}
+        return {
+            "protocol": self.protocol,
+            "status_counts": {
+                "passed": self.n_passed,
+                "failed": self.n_failed,
+                "skipped": self.n_skipped,
+                "error": self.n_error,
+                "partial": self.n_partial,
+            },
+            "eval_coverage": round(self.eval_coverage, 4),
+            "valid_pass_rate": round(self.valid_pass_rate, 4) if self.valid_pass_rate is not None else None,
+        }
 
     @property
     def skipped_rate(self) -> float:
@@ -225,6 +253,8 @@ class ExperimentResult:
             "experiment_id": self.experiment_id,
             "dataset_id": self.dataset_id,
             "n_cases": self.n_cases,
+            "protocol": self.protocol,
+            "comparison_key": self.comparison_key,
             "n_passed": self.n_passed,
             "pass_rate": round(self.pass_rate, 4),
             "mean_score": round(self.mean_score, 4),
@@ -236,16 +266,7 @@ class ExperimentResult:
             "attribution_counts": self.attribution_counts,
             "latency_p50_ms": self.latency_p50_ms,
             "latency_p95_ms": self.latency_p95_ms,
-            # V0.9.1 四态口径（前端与实验报告按这组解读；pass_rate 仅是历史兼容字段）
-            "status_counts": {
-                "passed": self.n_passed,
-                "failed": self.n_failed,
-                "skipped": self.n_skipped,
-                "error": self.n_error,
-                "partial": self.n_partial,
-            },
-            "eval_coverage": round(self.eval_coverage, 4),
-            "valid_pass_rate": round(self.valid_pass_rate, 4) if self.valid_pass_rate is not None else None,
+            **self.rates,
             "skipped_rate": round(self.skipped_rate, 4),
             "error_rate": round(self.error_rate, 4),
         }

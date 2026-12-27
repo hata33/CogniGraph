@@ -232,6 +232,8 @@ def test_compare_experiments():
             dataset_id="d",
             n_cases=n,
             n_passed=p,
+            n_failed=n-p,
+            protocol="v3",
             pass_rate=rate,
             mean_score=score,
             per_evaluator={"contains": score},

@@ -203,6 +203,7 @@ def list_experiments(db: Session, dataset_id: str | None = None) -> list[dict]:
             "label": r.label,
             "target_type": r.target_type,
             "n_cases": r.n_cases,
+            **ExperimentResult.from_summary(r.result).rates,
             "pass_rate": round(r.pass_rate, 4),
             "mean_score": round(r.mean_score, 4),
             "created_at": r.created_at.isoformat(),
@@ -234,7 +235,7 @@ def compare(db: Session, experiment_ids: list[str], labels: list[str] | None = N
         if not row:
             raise EvaluationError(f"experiment not found: {eid}", status=404)
         results.append(
-            ExperimentResult(**{k: v for k, v in row.result.items() if k in ExperimentResult.__dataclass_fields__})
+            ExperimentResult.from_summary(row.result)
         )
     return compare_experiments(results, labels)
 

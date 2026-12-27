@@ -7,6 +7,8 @@ agent 目标有状态（DB 写入、HITL 暂停）强制串行。Celery 引入�
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -78,7 +80,7 @@ def _score_case(config: ExperimentConfig, case, out, provider_exec) -> list[Scor
             try:
                 scores.append(ev.score(case, out.output, trace=out.trace))  # type: ignore[arg-type]
             except Exception as e:  # noqa: BLE001 — 评估器抛错记为 0 分，不中断实验
-                scores.append(Score(spec.type, 0.0, {"error": str(e)}, passed=False))
+                scores.append(Score(spec.type, 0.0, {"error": str(e)}, passed=None))
         return scores
     evaluate_with, provider_name = provider_exec
     from app.evaluation.providers import EvaluationSample
@@ -154,7 +156,7 @@ def _case_status(scores: list, target_error: str | None) -> tuple[str, bool]:
         return "skipped", False
     has_skipped = any(s.passed is None for s in scores)
     if has_skipped:
-        return "partial", True
+        return "partial", False
     return "passed", True
 
 
@@ -216,9 +218,10 @@ def _aggregate(exp_id: str, dataset: Dataset, config: ExperimentConfig, results:
     status_counts = {"passed": 0, "failed": 0, "skipped": 0, "error": 0, "partial": 0}
     for r in results:
         status_counts[r.status] = status_counts.get(r.status, 0) + 1
-    passed_n = status_counts["passed"] + status_counts["partial"]
-    all_scores = [s for r in results for s in r.scores]
-    per_evaluator: dict[str, float] = {}
+    passed_n = status_counts["passed"]
+    valid = [r for r in results if r.status in ("passed", "failed")]
+    all_scores = [s for r in results if not r.error for s in r.scores if s.passed is not None]
+    per_evaluator: dict[str, list[float]] = {}
     for s in all_scores:
         per_evaluator.setdefault(s.evaluator, []).append(s.value)
     per_evaluator = {k: sum(v) / len(v) for k, v in per_evaluator.items()}
@@ -250,9 +253,16 @@ def _aggregate(exp_id: str, dataset: Dataset, config: ExperimentConfig, results:
         dataset_id=dataset.id,
         n_cases=n,
         n_passed=passed_n,
-        # 历史兼容字段：通过率 = (passed+partial)/n；正确解读请用 valid_pass_rate + eval_coverage
-        pass_rate=passed_n / n if n else 0.0,
-        mean_score=sum(r.weighted_score for r in results) / n if n else 0.0,
+        protocol="v3",
+        comparison_key=hashlib.sha256(json.dumps({
+            "cases": [c.to_dict() for c in dataset.cases],
+            "valid": sorted(r.case_id for r in valid),
+            "provider": config.provider,
+            "metrics": [e.to_dict() for e in config.evaluators],
+        }, sort_keys=True).encode()).hexdigest(),
+        # 保留旧客户端字段，排名使用有效通过率。
+        pass_rate=(passed_n + status_counts["partial"]) / n if n else 0.0,
+        mean_score=sum(r.weighted_score for r in valid) / len(valid) if valid else 0.0,
         per_evaluator=per_evaluator,
         per_tag=per_tag,
         attribution_counts=attribution_counts,
@@ -276,6 +286,8 @@ def compare_experiments(results: list[ExperimentResult], labels: list[str] | Non
         rows.append(
             {
                 "label": label,
+                "dataset_id": r.dataset_id,
+                **r.rates,
                 "experiment_id": r.experiment_id,
                 "pass_rate": round(r.pass_rate, 4),
                 "mean_score": round(r.mean_score, 4),
@@ -285,21 +297,27 @@ def compare_experiments(results: list[ExperimentResult], labels: list[str] | Non
                 else "none",
             }
         )
-    best = max(rows, key=lambda r: (r["pass_rate"], r["mean_score"]))
-    # 每行 vs 最优的差值，让"哪个配置输了、差在哪"一眼可见
-    for r in rows:
-        r["pass_rate_gap"] = round(r["pass_rate"] - best["pass_rate"], 4)
-        r["mean_score_gap"] = round(r["mean_score"] - best["mean_score"], 4)
-    evaluator_keys: set[str] = set()
-    for r in results:
-        evaluator_keys |= set(r.per_evaluator)
+    eligible = [row for row in rows if row.get("valid_pass_rate") is not None]
+    groups = {
+        (r.protocol, r.dataset_id, r.comparison_key)
+        for r in results if r.protocol == "v3" and r.valid_pass_rate is not None
+    }
+    best = None
+    if len(groups) == 1 and len(eligible) >= 2:
+        best = max(eligible, key=lambda row: (row["valid_pass_rate"], row["mean_score"]))
+    for row in rows:
+        comparable = best is not None and row.get("valid_pass_rate") is not None
+        row["pass_rate_gap"] = round(row["valid_pass_rate"] - best["valid_pass_rate"], 4) if comparable else None
+        row["mean_score_gap"] = round(row["mean_score"] - best["mean_score"], 4) if comparable else None
+    keys = sorted({k for r in results for k in r.per_evaluator})
     per_evaluator = {
-        k: {label: round(r.per_evaluator.get(k, 0.0), 4) for label, r in zip(labels, results, strict=True)}
-        for k in sorted(evaluator_keys)
+        k: {label: round(r.per_evaluator[k], 4) if k in r.per_evaluator else None
+            for label, r in zip(labels, results, strict=True)}
+        for k in keys
     }
     return {
         "rows": rows,
-        "best": best["label"],
+        "best": best["label"] if best else None,
         "per_evaluator": per_evaluator,
         "n_experiments": len(results),
         "compared_at": datetime.now(UTC).isoformat(timespec="seconds"),

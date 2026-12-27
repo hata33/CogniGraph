@@ -181,7 +181,17 @@ export interface EvalScore {
   passed: boolean | null
 }
 
+export type EvaluationStatus = 'passed' | 'failed' | 'partial' | 'skipped' | 'error'
+
+export interface EvaluationRates {
+  protocol?: string
+  valid_pass_rate?: number | null
+  eval_coverage?: number
+  status_counts?: Record<EvaluationStatus, number>
+}
+
 export interface CaseResult {
+  status?: EvaluationStatus
   case_id: string
   output: unknown
   scores: EvalScore[]
@@ -194,7 +204,7 @@ export interface CaseResult {
   human_note?: string
 }
 
-export interface EvalExperimentSummary {
+export interface EvalExperimentSummary extends EvaluationRates {
   experiment_id: string
   dataset_id: string
   label: string
@@ -207,7 +217,7 @@ export interface EvalExperimentSummary {
 
 export interface EvalExperimentDetail extends EvalExperimentSummary {
   config: Record<string, unknown>
-  result: {
+  result: EvaluationRates & {
     n_cases: number
     n_passed: number
     pass_rate: number
@@ -223,21 +233,22 @@ export interface EvalExperimentDetail extends EvalExperimentSummary {
   }
 }
 
-export interface CompareRow {
+export interface CompareRow extends EvaluationRates {
+  dataset_id: string
   label: string
   experiment_id: string
   pass_rate: number
   mean_score: number
   p95_ms: number
   top_attribution: string
-  pass_rate_gap: number
-  mean_score_gap: number
+  pass_rate_gap: number | null
+  mean_score_gap: number | null
 }
 
 export interface CompareResult {
   rows: CompareRow[]
-  best: string
-  per_evaluator: Record<string, Record<string, number>>
+  best: string | null
+  per_evaluator: Record<string, Record<string, number | null>>
   n_experiments: number
 }
 

@@ -105,11 +105,10 @@ def test_mixed_status_aggregation():
         return [Score("a", 0.0, {"status": "error"}, passed=None)]
 
     res = _run_with_scores(mixed, n=3)
-    # case0：有有效 passed、无 failed → 通过；case1 failed → 不通过；case2 error → 不通过
-    assert res.n_passed == 1 and res.n_failed == 1 and res.n_error == 1
-    # 有效评估（passed+failed case）= 2；有效通过率 = 1/2
-    assert res.eval_coverage == pytest.approx(2 / 3)
-    assert res.valid_pass_rate == pytest.approx(0.5)
+    assert res.n_partial == 1 and res.n_passed == 0
+    assert res.n_failed == 1 and res.n_error == 1
+    assert res.eval_coverage == pytest.approx(1 / 3)
+    assert res.valid_pass_rate == 0
 
 
 def test_skipped_only_for_some_cases_counts_others():

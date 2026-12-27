@@ -37,7 +37,43 @@ import type {
   EvalExperimentSummary,
   EvalProviderInfo,
   EvaluatorInfo,
+  EvaluationRates,
+  EvaluationStatus,
 } from '../types'
+
+const statusLabels = {
+  passed: '通过', failed: '失败', partial: '部分评估', skipped: '跳过', error: '错误',
+}
+
+function percent(value?: number | null) {
+  return value == null ? '不可用' : (value * 100).toFixed(1) + '%'
+}
+
+function rates(row: EvaluationRates & { pass_rate: number }) {
+  if (row.protocol !== 'v3' || !row.status_counts) return <Tag>旧口径 {percent(row.pass_rate)}</Tag>
+  const counts = row.status_counts
+  return (
+    <div>
+      <strong>有效通过率 {percent(row.valid_pass_rate)}</strong> · 覆盖率 {percent(row.eval_coverage)}
+      <div><Typography.Text type="secondary">
+        {(Object.keys(statusLabels) as EvaluationStatus[]).map(key => statusLabels[key] + ' ' + counts[key]).join(' · ')}
+      </Typography.Text></div>
+    </div>
+  )
+}
+
+function verdict(row: CaseResult) {
+  const state = row.status ?? (row.passed ? 'passed' : 'failed')
+  const reason = row.error || row.scores.filter(s => s.passed == null).map(s =>
+    [s.evaluator, s.detail.error ?? s.detail.skipped ?? s.detail.status ?? '未评分'].join(' ')
+  ).join(' · ')
+  return <div>
+    <Tag color={state === 'passed' ? 'green' : state === 'failed' || state === 'error' ? 'red' : 'orange'}>
+      {statusLabels[state]}
+    </Tag>
+    {reason && <div>{reason}</div>}
+  </div>
+}
 
 const ATTR_COLORS: Record<string, string> = {
   none: 'green',
@@ -290,13 +326,8 @@ export default function EvaluationLab() {
           { title: '实验', dataIndex: 'experiment_id', width: 140, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
           { title: '标签', dataIndex: 'label' },
           { title: '目标', dataIndex: 'target_type', width: 80, render: (t: string) => <Tag>{t}</Tag> },
-          {
-            title: '通过率',
-            dataIndex: 'pass_rate',
-            width: 90,
-            render: (v: number) => <Tag color={v >= 0.8 ? 'green' : v >= 0.5 ? 'orange' : 'red'}>{(v * 100).toFixed(1)}%</Tag>,
-          },
-          { title: '均分', dataIndex: 'mean_score', width: 80 },
+          { title: '评估结果', render: (_, row) => rates(row) },
+          { title: '均分', dataIndex: 'mean_score', render: (v: number, row) => row.eval_coverage === 0 ? '—' : v, width: 80 },
           { title: 'Case', dataIndex: 'n_cases', width: 60 },
         ]}
         locale={{ emptyText: <Empty description="运行一个实验后这里会出现记录" /> }}
@@ -310,7 +341,7 @@ export default function EvaluationLab() {
         </Button>
       )}
       {compare && (
-        <Card size="small" type="inner" title={`对比 · 最优：${compare.best}`}>
+        <Card size="small" type="inner" title={compare.best ? `同组最优 · ${compare.best}` : '仅展示结果，缺少可同组排名的有效实验'}>
           <Table
             rowKey="experiment_id"
             size="small"
@@ -318,13 +349,10 @@ export default function EvaluationLab() {
             dataSource={compare.rows}
             columns={[
               { title: '标签', dataIndex: 'label' },
-              { title: '通过率', dataIndex: 'pass_rate', render: (v: number) => `${(v * 100).toFixed(1)}%` },
-              {
-                title: '差距',
-                dataIndex: 'pass_rate_gap',
-                render: (v: number) => (v === 0 ? <Tag color="green">最优</Tag> : <Tag color="orange">{(v * 100).toFixed(1)}%</Tag>),
-              },
-              { title: '均分', dataIndex: 'mean_score' },
+              { title: '数据集', dataIndex: 'dataset_id' },
+              { title: '评估结果', render: (_, row) => rates(row) },
+              { title: '有效通过率差距', dataIndex: 'pass_rate_gap', render: percent },
+              { title: '均分', dataIndex: 'mean_score', render: (v: number, row) => row.eval_coverage === 0 ? '—' : v },
               { title: 'P95 延迟', dataIndex: 'p95_ms', render: (v: number) => `${v}ms` },
               { title: '主要归因', dataIndex: 'top_attribution', render: (a: string) => <Tag color={ATTR_COLORS[a] ?? 'default'}>{a}</Tag> },
             ]}
@@ -358,8 +386,8 @@ export default function EvaluationLab() {
         {detail && (
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Space size={24} wrap>
-              <Statistic title="通过率" value={(detail.result.pass_rate * 100).toFixed(1) + '%'} />
-              <Statistic title="均分" value={detail.result.mean_score.toFixed(3)} />
+              {rates(detail.result)}
+              <Statistic title="均分" value={detail.result.eval_coverage === 0 ? '不可用' : detail.result.mean_score.toFixed(3)} />
               <Statistic title="P95" value={detail.result.latency_p95_ms} suffix="ms" />
               {detail.result.human_reviewed != null && detail.result.human_reviewed > 0 && (
                 <Statistic title="人工复核通过率" value={((detail.result.human_pass_rate ?? 0) * 100).toFixed(0) + '%'} suffix={`(${detail.result.human_reviewed} 例)`} />
@@ -382,9 +410,8 @@ export default function EvaluationLab() {
                 { title: 'Case', dataIndex: 'case_id', width: 100 },
                 {
                   title: '机器判定',
-                  dataIndex: 'passed',
-                  width: 100,
-                  render: (v: boolean) => <Tag color={v ? 'green' : 'red'}>{v ? '通过' : '失败'}</Tag>,
+                  width: 145,
+                  render: (_, row) => verdict(row),
                 },
                 {
                   title: '人工复核',
