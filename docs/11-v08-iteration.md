@@ -6,28 +6,28 @@
 ## 0. 任务清单
 
 | # | 任务 | 优先级 | 状态 |
-|---|---|---|---|
-| M1.1 | 统一 Agent Runtime 配置及 Guard（RuntimeFactory） | P0 | IN_PROGRESS |
-| M1.2 | 修复 HITL 多工具审批恢复（工具批次持久化） | P0 | IN_PROGRESS |
-| M1.3 | 修复 RAG 重复检索调用 | P0 | IN_PROGRESS |
-| M1.4 | 修复 Windows 兼容性（tiktoken 词表 / MCP 子进程 env / UTF-8） | P0 | IN_PROGRESS |
-| 基线 | 依赖修复：nano-vectordb 版本约束 / numpy / python-dotenv | P0 | DONE |
-| M2.2 | 统一检索抽象（RetrieverProtocol + Provider 注册表） | P0 | TODO |
-| M2.3 | LightRAG 生命周期与多索引存储管理 | P0 | TODO |
-| M2.4 | 知识库与 LightRAG 打通（双索引模式 + 后台构建） | P0 | TODO |
-| M2.5 | LightRAG 接入 Agent Runtime 工具 | P0 | TODO |
-| M3.2/3.3 | DeepEval 可选依赖组 + Adapter | P0 | TODO |
-| M3.4 | DeepEval 接入 LLM Gateway（自定义 Judge Model） | P0 | TODO |
-| M3.5 | 官方指标集成与 Native 映射表 | P0 | TODO |
-| M4.1 | Evaluation Target 扩展（NativeRAG / LightRAG / Agent / Function） | P0 | TODO |
-| M4.2 | 企业投资风险虚构评估数据集 | P0 | TODO |
-| M4.3 | 实验 A：Native RAG vs LightRAG 对照 | P0 | TODO |
-| M4.4 | 实验 B：自研评估器 vs DeepEval 对照 | P0 | TODO |
-| M4.5 | 实验 C：Ontology + LightRAG + Agent 协同场景 | P0 | TODO |
-| M6 | 前端：RAG Playground / Evaluation Lab / Agent Debugger / Knowledge Hub | P1 | TODO |
-| M7.1 | 自动化测试补全与全量验证 | P0 | TODO |
-| M7.2 | 技术文档与面试资料（docs/modules/06~09、experiments、interview） | P1 | TODO |
-| — | 最终交付报告 | — | TODO |
+| --- | --- | --- | --- |
+| M1.1 | 统一 Agent Runtime 配置及 Guard（RuntimeFactory） | P0 | DONE（commit 97067f9） |
+| M1.2 | 修复 HITL 多工具审批恢复（工具批次持久化） | P0 | DONE（同上） |
+| M1.3 | 修复 RAG 重复检索调用 | P0 | DONE（2b8aced） |
+| M1.4 | 修复 Windows 兼容性（tiktoken 词表 / MCP 子进程 env / UTF-8） | P0 | DONE（首个提交） |
+| 基线 | 依赖修复：nano-vectordb 版本约束 / numpy / python-dotenv | P0 | DONE（76fe79c） |
+| M2.2 | 统一检索抽象（RetrieverProtocol + Provider 注册表） | P0 | DONE（8c162cd） |
+| M2.3 | LightRAG 生命周期与多索引存储管理 | P0 | DONE（1362612 + 63d10c4） |
+| M2.4 | 知识库与 LightRAG 打通（双索引模式 + 后台构建） | P0 | DONE（63d10c4） |
+| M2.5 | LightRAG 接入 Agent Runtime 工具 | P0 | DONE（94d9d34） |
+| M3.2/3.3 | DeepEval 可选依赖组 + Adapter | P0 | DONE（deepeval 提交） |
+| M3.4 | DeepEval 接入 LLM Gateway（自定义 Judge Model） | P0 | DONE |
+| M3.5 | 官方指标集成与 Native 映射表 | P0 | DONE（modules/07 §4） |
+| M4.1 | Evaluation Target 扩展（lightrag / unified 双 provider） | P0 | DONE |
+| M4.2 | 企业投资风险虚构评估数据集（12 文档 + 60 题 + 校验器） | P0 | DONE |
+| M4.3 | 实验 A：Native RAG vs LightRAG 对照 | P0 | DONE——native 四方案真实数据；lightrag 无密钥如实 skipped（results/experiment_a.json） |
+| M4.4 | 实验 B：自研评估器 vs DeepEval 对照 | P0 | DONE——tool_correctness 54/54 双侧一致；LLM 指标 54/54 双侧 skipped（results/experiment_b.json） |
+| M4.5 | 实验 C：Ontology + LightRAG + Agent 协同场景 | P0 | DONE——场景/清单/异常矩阵落盘，需密钥环境执行（results/experiment_c.json） |
+| M6 | 前端：RAG Playground / Evaluation Lab / Agent Debugger / Knowledge Hub | P1 | DONE（ae13f1d） |
+| M7.1 | 自动化测试补全与全量验证 | P0 | DONE——309 tests / 0 failed / cov 88% / ruff clean / build+lint 过（1d58673） |
+| M7.2 | 技术文档（modules/06-09、experiments/01-03、interview） | P1 | DONE |
+| — | 最终交付报告 | — | 见本文档 + git log |
 
 ## 1. 基线验证记录（2026-12-26，分支创建时）
 
