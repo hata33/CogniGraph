@@ -44,7 +44,7 @@ docs/       10-platform-vision 为最高定位；模块设计在 docs/modules/
 | --- | --- |
 | [docs/10-platform-vision.md](docs/10-platform-vision.md) | **最高优先级定位**：六大引擎、架构、路线图 V0.1～V1.0（与其他文档冲突以此为准） |
 | [docs/08-positioning.md](docs/08-positioning.md) | 历史定位：从知识库到企业能力引擎（已被 10 取代，技术内容仍有效） |
-| [docs/09-prd.md](docs/09-prd.md) | PRD 草案 V0.1：功能拆分、数据库、验收标准（菜单结构待按 10 重写） |
+| [docs/09-prd.md](docs/09-prd.md) | PRD 草案 V0.2 · 季度投后风险排查、业务角色、评审跟进及验收案例 |
 | [docs/01-vision.md](docs/01-vision.md) | 早期定位、目标、技术主线、面试叙述 |
 | [docs/02-architecture.md](docs/02-architecture.md) | 五层技术架构、六个子系统、技术选型 |
 | [docs/03-roadmap.md](docs/03-roadmap.md) | 早期 12～14 周计划（阶段体系已被 10 的 V0.x 取代，阶段 1～2 的成果保留） |
