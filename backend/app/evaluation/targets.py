@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from time import perf_counter
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -256,12 +257,10 @@ class RagQATarget(Target):
         self.config = config or {}
 
     def run(self, case_input: Any) -> TargetOutput:
-        import time as _time
-
         from app.llm.router import NoModelAvailable
         from app.rag.service import search as rag_search
 
-        t0 = _time.perf_counter()
+        t0 = perf_counter()
         try:
             r = rag_search(
                 self.db,
@@ -273,6 +272,7 @@ class RagQATarget(Target):
                 rerank=self.config.get("rerank", True),
                 with_context=True,
             )
+            retrieved = perf_counter()
             from app.api.routes.llm import get_gateway
 
             prompt = (
@@ -284,13 +284,16 @@ class RagQATarget(Target):
             answer = get_gateway().chat(
                 [{"role": "user", "content": prompt}], task=self.config.get("task", "agent"), temperature=0.2
             )
-            latency = int((_time.perf_counter() - t0) * 1000)
+            finished = perf_counter()
+            latency = int((finished - t0) * 1000)
             return TargetOutput(
                 output=getattr(answer, "content", None),
                 trace={
                     "hits": r["hits"],
                     "trace": r["trace"],
-                    "retrieval_latency_ms": r["trace"].get("returned"),
+                    "returned": len(r["hits"]),
+                    "retrieval_latency_ms": int((retrieved - t0) * 1000),
+                    "generation_latency_ms": int((finished - retrieved) * 1000),
                     "answer_model": getattr(answer, "model", None),
                 },
                 latency_ms=latency,
