@@ -1,6 +1,6 @@
 """RAG API：索引管理、检索实验（三种模式对照）。"""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -129,7 +129,7 @@ async def lightrag_ingest(req: LightRAGIngestRequest):
     from app.rag import lightrag_bridge as bridge
 
     rag = bridge.get_lightrag(req.index_name)
-    return await bridge.ingest(rag, req.text, doc_id=req.doc_id)
+    return await bridge.run_on_worker(bridge.ingest(rag, req.text, doc_id=req.doc_id))
 
 
 @router.post("/lightrag/query")
@@ -138,4 +138,93 @@ async def lightrag_query(req: LightRAGQueryRequest):
     from app.rag import lightrag_bridge as bridge
 
     rag = bridge.get_lightrag(req.index_name)
-    return await bridge.query(rag, req.query, mode=req.mode, top_k=req.top_k, only_context=req.only_context)
+    return await bridge.run_on_worker(
+        bridge.query(rag, req.query, mode=req.mode, top_k=req.top_k, only_context=req.only_context)
+    )
+
+
+# ---------- 图谱索引生命周期（V0.8 M2.3/M2.4） ----------
+
+
+class GraphBuildRequest(BaseModel):
+    document_ids: list[int] = Field(default_factory=list)  # 追加待构建文档（可空=只重试失败项）
+    force: bool = False
+
+
+@router.get("/graph/indexes")
+def graph_index_list(db: Session = Depends(get_db)):
+    from app.rag.graph_index import index_status
+
+    return {"indexes": index_status(db)}
+
+
+@router.post("/graph/indexes/{name}/build")
+def graph_index_build(name: str, req: GraphBuildRequest, db: Session = Depends(get_db)):
+    """手动构建/重建/失败重试。同步执行（管理操作；上传管线走后台任务）。"""
+    from app.rag.graph_index import attach_documents, build_graph_index, ensure_graph_index
+
+    try:
+        ensure_graph_index(db, name)
+        if req.document_ids:
+            attach_documents(db, name, req.document_ids)
+        return build_graph_index(db, name, force=req.force)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+# ---------- 统一检索（V0.8 M2.2：Native / LightRAG 同一协议） ----------
+
+
+class UnifiedSearchRequest(BaseModel):
+    query: str = Field(min_length=1)
+    provider: str = Field("native", pattern="^(native|lightrag)$")
+    mode: str = Field("hybrid")  # native: bm25/vector/hybrid；lightrag: naive/local/global/hybrid/mix
+    top_k: int = Field(5, ge=1, le=20)
+    candidate_k: int | None = Field(None, ge=1, le=100)
+    index_name: str = "default"
+    category: str | None = None
+    document_id: int | None = None
+    rerank: bool | str = True
+    rewrite: bool = False
+    only_context: bool = False
+    trace_enabled: bool = True
+
+
+class UnifiedCompareRequest(BaseModel):
+    """多方案并排对照（默认 native 三模式 + lightrag 五模式，全部纯检索）。"""
+
+    query: str = Field(min_length=1)
+    top_k: int = Field(5, ge=1, le=20)
+    index_name: str = "default"
+    plans: list[dict[str, str]] | None = None
+
+
+@router.post("/unified/search")
+def unified_search(req: UnifiedSearchRequest, db: Session = Depends(get_db)):
+    from app.rag.unified import RetrievalRequest, retrieve
+
+    result = retrieve(
+        db,
+        RetrievalRequest(
+            query=req.query,
+            provider=req.provider,
+            mode=req.mode,
+            top_k=req.top_k,
+            candidate_k=req.candidate_k,
+            index_name=req.index_name,
+            category=req.category,
+            document_id=req.document_id,
+            rerank=req.rerank,
+            rewrite=req.rewrite,
+            only_context=req.only_context,
+            trace_enabled=req.trace_enabled,
+        ),
+    )
+    return result.to_dict()
+
+
+@router.post("/unified/compare")
+def unified_compare(req: UnifiedCompareRequest, db: Session = Depends(get_db)):
+    from app.rag.unified import compare_across
+
+    return compare_across(db, req.query, plans=req.plans, top_k=req.top_k, index_name=req.index_name)
