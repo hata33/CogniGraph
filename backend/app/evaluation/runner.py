@@ -105,6 +105,8 @@ def _score_case(config: ExperimentConfig, case, out, provider_exec) -> list[Scor
         passed = True if r.status == "passed" else (False if r.status == "failed" else None)
         detail = dict(r.details or {})
         detail["status"] = r.status
+        if r.reason:
+            detail["reason"] = r.reason
         if r.token_usage:
             detail["token_usage"] = r.token_usage
         if r.error:
@@ -146,7 +148,9 @@ def _case_status(scores: list, target_error: str | None) -> tuple[str, bool]:
         return "failed", False
     # 指标 error 态：detail.status=error（provider 路径）或 detail 含 error 键（原生路径）
     has_error = any(
-        s.passed is None and ((s.detail or {}).get("status") == "error" or "error" in (s.detail or {}))
+        s.passed is None and (
+            s.detail.get("status") == "error" or ("status" not in s.detail and "error" in s.detail)
+        )
         for s in scores
     )
     if has_error:
@@ -178,7 +182,10 @@ def _run_case(db: Session, target, config: ExperimentConfig, case, provider_exec
             scores=scores,
             passed=passed,
             status=status,
-            attribution=attribute(config.target_type, case, out.output, out.trace, passed, out.error),
+            attribution=(
+                attribute(config.target_type, case, out.output, out.trace, passed, out.error)
+                if status in ("passed", "failed") or out.error else None
+            ),
             latency_ms=out.latency_ms,
             trace=out.trace,
             error=out.error,

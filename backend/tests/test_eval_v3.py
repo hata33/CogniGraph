@@ -42,3 +42,19 @@ def test_no_ranking_without_comparable_samples():
     assert comp["best"] is None and comp["per_evaluator"]["a"]["b"] is None
     skip.dataset_id = "other"
     assert runner.compare_experiments([good, skip])["best"] is None
+
+
+def test_explicit_skip_takes_precedence_over_diagnostic_error():
+    score = Score("faithfulness", 0, {"status": "skipped", "error": "no model available"}, passed=None)
+    result = _run_with_scores(lambda *_: [score], n=1)
+    assert result.n_skipped == 1 and result.n_error == 0
+
+
+def test_incompatible_data_and_historical_results_do_not_rank():
+    one = _run_with_scores(lambda *_: [Score("a", 1, {}, passed=True)], n=1)
+    two = _run_with_scores(lambda *_: [Score("a", 1, {}, passed=True)], n=1)
+    two.dataset_id = "other"
+    assert runner.compare_experiments([one, two])["best"] is None
+    two.dataset_id = one.dataset_id
+    two.protocol = "legacy"
+    assert runner.compare_experiments([one, two])["best"] is None

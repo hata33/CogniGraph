@@ -152,7 +152,7 @@ class CaseResult:
     trace: dict[str, Any] = field(default_factory=dict)  # Runtime events / RetrievalTrace
     error: str | None = None
     # V0.9.1 四态：评估状态与指标状态解耦。
-    # passed 语义收窄为"有效评估判定通过"（至少一个有效评估且无 failed/error/skipped-only）。
+    # 仅完整通过的样本标记 passed=True。
     # status ∈ passed / failed / skipped / error / partial（部分指标 skipped，其余通过）。
     status: str = "passed"  # 由 runner 从 scores 推导，见 _case_status
 
@@ -253,7 +253,6 @@ class ExperimentResult:
             "experiment_id": self.experiment_id,
             "dataset_id": self.dataset_id,
             "n_cases": self.n_cases,
-            "protocol": self.protocol,
             "comparison_key": self.comparison_key,
             "n_passed": self.n_passed,
             "pass_rate": round(self.pass_rate, 4),
