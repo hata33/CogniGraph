@@ -1,0 +1,165 @@
+{
+  "fact-001": [
+    {
+      "subject": "晨曦新能源有限公司",
+      "aliases": [
+        "chenxi-solar",
+        "晨曦新能源"
+      ],
+      "relation": "持股比例",
+      "value": 65,
+      "unit": "%",
+      "source": "01-chenxi-holding-overview.md"
+    }
+  ],
+  "noans-007": [
+    {
+      "subject": "晨曦新能源有限公司",
+      "aliases": [
+        "chenxi-solar",
+        "晨曦新能源"
+      ],
+      "relation": "持股比例",
+      "value": 65,
+      "unit": "%",
+      "source": "01-chenxi-holding-overview.md"
+    }
+  ],
+  "fact-006": [
+    {
+      "subject": "晨曦融资租赁有限公司",
+      "aliases": [
+        "chenxi-leasing",
+        "晨曦融资租赁"
+      ],
+      "relation": "持股比例",
+      "value": 100,
+      "unit": "%",
+      "source": "01-chenxi-holding-overview.md"
+    }
+  ],
+  "hop-004": [
+    {
+      "subject": "晨曦新能源有限公司",
+      "aliases": [
+        "chenxi-solar",
+        "晨曦新能源"
+      ],
+      "relation": "持股比例",
+      "value": 65,
+      "unit": "%",
+      "source": "01-chenxi-holding-overview.md"
+    },
+    {
+      "subject": "晨曦融资租赁有限公司",
+      "aliases": [
+        "chenxi-leasing",
+        "晨曦融资租赁"
+      ],
+      "relation": "持股比例",
+      "value": 100,
+      "unit": "%",
+      "source": "01-chenxi-holding-overview.md"
+    }
+  ],
+  "hop-001": [
+    {
+      "subject": "晨曦控股",
+      "relation": "担保",
+      "object": "云岭新材料",
+      "record": "GR-004",
+      "value": 5000,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    }
+  ],
+  "hop-002": [
+    {
+      "subject": "晨曦新能源",
+      "relation": "担保",
+      "object": "晨曦精密制造",
+      "record": "GR-001",
+      "value": 2000,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    },
+    {
+      "subject": "晨曦精密制造",
+      "relation": "担保",
+      "object": "云岭新材料",
+      "record": "GR-002",
+      "value": 3500,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    }
+  ],
+  "hop-003": [
+    {
+      "subject": "晨曦新能源",
+      "relation": "担保",
+      "object": "晨曦精密制造",
+      "record": "GR-001",
+      "value": 2000,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    },
+    {
+      "subject": "晨曦精密制造",
+      "relation": "担保",
+      "object": "云岭新材料",
+      "record": "GR-002",
+      "value": 3500,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    }
+  ],
+  "hop-005": [
+    {
+      "subject": "晨曦精密制造",
+      "relation": "担保",
+      "object": "云岭新材料",
+      "record": "GR-002",
+      "value": 3500,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    },
+    {
+      "subject": "晨曦控股",
+      "relation": "担保",
+      "object": "云岭新材料",
+      "record": "GR-004",
+      "value": 5000,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    }
+  ],
+  "hop-008": [
+    {
+      "subject": "晨曦精密制造",
+      "relation": "担保",
+      "object": "云岭新材料",
+      "record": "GR-002",
+      "value": 3500,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    },
+    {
+      "subject": "晨曦控股",
+      "relation": "担保",
+      "object": "云岭新材料",
+      "record": "GR-004",
+      "value": 5000,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    },
+    {
+      "subject": "晨曦控股",
+      "relation": "担保",
+      "object": "晨曦新能源",
+      "record": "GR-003",
+      "value": 8000,
+      "unit": "万元",
+      "source": "09-group-guarantee-ledger.md"
+    }
+  ]
+}

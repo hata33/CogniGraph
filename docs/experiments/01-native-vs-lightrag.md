@@ -23,17 +23,17 @@ v1 协议（contains @ expected_answer）存在证据来源混淆缺陷：检索
 
 | 方案 | 状态 | valid_pass_rate | eval_coverage | passed/failed | p50/p95 |
 | --- | --- | ---: | ---: | --- | ---: |
-| A1 native-bm25 | ok | **0.5000** | 100% | 27/27 | 2ms/3ms |
-| A2 native-vector | ok | 0.4444 | 100% | 24/30 | 2ms/3ms |
-| A3 native-hybrid | ok | 0.4444 | 100% | 24/30 | 2ms/3ms |
-| A4 native-hybrid-rerank | ok | 0.2963 | 100% | 16/38 | 2ms/3ms |
+| A1 native-bm25 | ok | **0.5000** | 100% | 27/27 | 3ms/5ms |
+| A2 native-vector | ok | 0.4444 | 100% | 24/30 | 3ms/5ms |
+| A3 native-hybrid | ok | 0.4444 | 100% | 24/30 | 3ms/5ms |
+| A4 native-hybrid-rerank | ok | 0.2963 | 100% | 16/38 | 3ms/5ms |
 | A5-A9 lightrag | skipped | — | — | — | 无密钥（关键词抽取需 LLM） |
 
 per_evaluator 拆分（结果 JSON 内）：document_recall 显著高于 evidence_recall——文档级召回容易、证据级（数字+实体共现）严格得多，两个指标分开读才能定位"找到了文档但没找到那段证据"的失败模式。
 
 ## 3. 解读（受 baseline 限制，方向性结论）
 
-1. **v2 分数比 v1 低是判据变严，不是系统变差**：v1 的 0.25 是答案字符串命中；v2 的 0.5 是"期望文档全部召回"的通过口径，两代数据不可直接比较（这正是废弃 v1 的原因）。
+1. **两版指标的样本范围和评分规则不同**：v1 的 0.25 是答案字符串命中；v2 的 0.5 同时要求文档和证据指标通过，两代数据不可直接比较（这正是废弃 v1 的原因）。
 2. **bm25 0.50 > hybrid 0.44**：Hashing 嵌入在 evidence_recall 的严格判据下贡献为负（噪声片段带偏排序）——比 v1 更清晰的信号：真 embedding 是验证 hybrid 假设的前提。
 3. **rerank 0.2963 仍最差且差距扩大**：确定性 reranker 的长度惩罚把含关键证据的表格 chunk 排后——v1 结论在更严判据下得到确认。
 4. LightRAG 五方案仍待密钥环境（构建与查询都需 LLM）。

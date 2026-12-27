@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from app.evaluation.schemas import Case, Score
@@ -416,7 +417,7 @@ class DocumentRecallEvaluator:
 
     修复的缺陷（V0.9.1）：此前实验 A 用 expected_answer 字符串做 contains——
     "错误企业的 65%" 也能命中。文档级判定按 expected_document_ids 比对来源。
-    passed 判定：全部期望文档命中=通过；部分命中不判 passed（passed=None，给分不给判定）。
+    passed 判定：全部期望文档命中=通过；部分命中按比例计分，判定为未通过。
     """
 
     type: str = "document_recall"
@@ -426,7 +427,7 @@ class DocumentRecallEvaluator:
         if not expected_docs:
             return Score(self.type, 0.0, {"skipped": "no expected_document_ids in case metadata"}, passed=None)
         sources = _hit_sources(trace)
-        if not sources:
+        if not sources and (trace or {}).get("hits") != []:
             return Score(self.type, 0.0, {"skipped": "no hit sources in trace"}, passed=None)
         # 来源匹配按文件名（native filename 即文档名；lightrag file_path 尾段比对）
         src_names = {s.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] for s in sources}
@@ -436,58 +437,86 @@ class DocumentRecallEvaluator:
         return Score(self.type, round(value, 4), detail, passed=(value == 1.0))
 
 
+def _source(hit: dict) -> str:
+    return str(hit.get("source") or hit.get("filename") or hit.get("file_path") or "").replace("\\", "/").split("/")[-1]
+
+
+def _fact_matches(fact: dict, hit: dict) -> bool:
+    """一次只核对一条记录。表格顺序由标注中的关系和列位置约束。"""
+    if fact.get("source") and _source(hit) != fact["source"]:
+        return False
+    names = [fact["subject"], *fact.get("aliases", [])]
+    wanted = Decimal(str(fact["value"]))
+    unit = fact["unit"]
+    text = hit.get("content") or hit.get("text") or ""
+    for line in _SENT_SPLIT.split(text):
+        if fact.get("record"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) < 4 or cells[:3] != [fact["record"], fact["subject"], fact["object"]]:
+                continue
+            amount = cells[3].replace(",", "")
+            if unit == "万元" and re.fullmatch(r"\d+(?:\.\d+)?", amount) and Decimal(amount) == wanted:
+                return True
+            continue
+        for name in names:
+            pattern = (
+                re.escape(name) + r"(?:（[^）]*）)?[：:\s]*" + re.escape(fact["relation"])
+                + r"[为：:\s]*([+-]?\d+(?:\.\d+)?)\s*(%|％|万元|元)?"
+            )
+            for m in re.finditer(pattern, line, re.IGNORECASE):
+                value = Decimal(m[1])
+                observed = m[2] or ""
+                if unit == "%" and not observed and 0 <= value <= 1:
+                    value *= 100
+                    observed = "%"
+                if observed.replace("％", "%") == unit and value == wanted:
+                    return True
+    return False
+
+
+def _evidence_key(text: str) -> str:
+    # 保留负号和小数点，忽略排版与千分位分隔符。
+    return re.sub(r"[\s,，。；;：:（）()|]", "", text).casefold()
+
+
 @dataclass
 class EvidenceRecallEvaluator:
-    """证据级召回：期望证据文本（expected_evidence）的关键内容是否被召回。
-
-    判据设计（不是朴素子串）：证据句子按标点拆分后，关键片段（含数字/企业名）
-    至少 ratio 比例出现在检索内容里，且**必须包含期望证据的数字与实体**——
-    这样"错误企业的相同数值"不会命中（缺实体）。企业实体从 expected_evidence
-    提取（引号外的中文串），要求数字片段与同句实体共现。
-    """
+    """结构化事实逐条匹配；其余标注按来源约束的原文片段匹配，不推断语义等价。"""
 
     type: str = "evidence_recall"
-    min_ratio: float = 0.5  # 命中片段比例阈值
+    min_ratio: float = 0.5
 
     def score(self, case: Case, output: Any, *, trace: dict[str, Any] | None = None) -> Score:
-        evidence = (case.metadata or {}).get("expected_evidence")
-        if not evidence:
-            return Score(self.type, 0.0, {"skipped": "no expected_evidence in case metadata"}, passed=None)
-        context = "\n".join(_contexts(trace))
-        if not context:
-            return Score(self.type, 0.0, {"skipped": "no retrieval context in trace"}, passed=None)
-
-        import re as _re
-
-        # 期望证据里的关键片段：含数字的句子段（数字 + 邻近实体一起比对）
-        segments = [s.strip() for s in _SENT_SPLIT.split(evidence) if s.strip()]
-        key_segments = []
-        for seg in segments:
-            if _re.search(r"\d", seg):
-                # 数字片段：取数字及其前后 6 字符作为共现窗口（数字不能脱离实体命中）
-                for m in _re.finditer(r"\d[\d,.%…]*", seg):
-                    lo = max(0, m.start() - 6)
-                    hi = min(len(seg), m.end() + 6)
-                    key_segments.append(seg[lo:hi])
-        # 非数字段按整段（长度截断 20）
-        for seg in segments:
-            if not _re.search(r"\d", seg) and 4 <= len(seg) <= 20:
-                key_segments.append(seg)
-        if not key_segments:
-            key_segments = [evidence[:20]]
-
-        def norm(t: str) -> str:
-            return _re.sub(r"[\s,，。；;：:（）()\-]", "", t)
-
-        ctx_norm = norm(context)
-        hits = [k for k in key_segments if norm(k) in ctx_norm]
-        value = len(hits) / len(key_segments)
+        meta = case.metadata or {}
+        facts = meta.get("evidence_facts") or []
+        evidence = meta.get("expected_evidence") or ""
+        if not evidence and not facts:
+            return Score(self.type, 0.0, {"skipped": "missing annotation"}, passed=None)
+        if trace is None or trace.get("hits") is None:
+            return Score(self.type, 0.0, {"skipped": "missing retrieval trace"}, passed=None)
+        hits = trace["hits"]
+        if facts:
+            matches = [any(_fact_matches(fact, hit) for hit in hits) for fact in facts]
+            # 关系链的每一条指定边都必须命中，不能靠单边过阈值。
+            expected = facts
+            passed = all(matches)
+        else:
+            expected = [p.strip() for p in re.split(r"…+|[。；;]", evidence) if _evidence_key(p)]
+            if not expected:
+                return Score(self.type, 0.0, {"skipped": "empty annotation"}, passed=None)
+            docs = meta.get("expected_document_ids") or []
+            texts = [
+                _evidence_key(h.get("content") or h.get("text") or "") for h in hits
+                if not docs or not _source(h) or _source(h) in docs
+            ]
+            matches = [any(_evidence_key(p) in t for t in texts) for p in expected]
+            passed = sum(matches) / len(matches) >= self.min_ratio
         detail = {
-            "key_segments": key_segments,
-            "hit": hits,
-            "miss": [k for k in key_segments if k not in hits],
+            "method": "facts" if facts else "excerpt",
+            "hit": [item for item, ok in zip(expected, matches, strict=True) if ok],
+            "miss": [item for item, ok in zip(expected, matches, strict=True) if not ok],
         }
-        return Score(self.type, round(value, 4), detail, passed=(value >= self.min_ratio))
+        return Score(self.type, round(sum(matches) / len(matches), 4), detail, passed=passed)
 
 
 # ---------- 注册 ----------

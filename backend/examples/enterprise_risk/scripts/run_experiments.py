@@ -16,7 +16,7 @@
     cd backend
     uv run python -m examples.enterprise_risk.scripts.run_experiments --exp a
     uv run python -m examples.enterprise_risk.scripts.run_experiments --exp b
-    uv run python -m examples.enterprise_risk.scripts.run_experiments --exp a --provider all
+    uv run python -m examples.enterprise_risk.scripts.run_experiments --exp a --skip-graph
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ LIGHTRAG_PLANS = [
 
 # V0.9.1 证据级评估（修复：此前用 expected_answer 做 contains，错误企业的相同数值也会命中）
 # - document_recall：期望文档（稳定 slug）是否在检索来源
-# - evidence_recall：期望证据的数字+实体共现片段是否被召回
+# - evidence_recall：重点题核对结构化事实，其余题核对原文片段
 EVIDENCE_METRICS = [
     {"type": "document_recall", "params": {}},
     {"type": "evidence_recall", "params": {"min_ratio": 0.5}},
@@ -74,6 +74,7 @@ def _make_case_rows(rows: list[dict]) -> list[dict]:
     实验单独评估，留在检索集里只会系统性拉低 pass_rate 且无信息量。
     """
     out = []
+    facts = json.loads(DATASET.with_name("evidence_facts.json").read_text(encoding="utf-8"))
     for r in rows:
         if r["metadata"].get("refusal_expected"):
             continue
@@ -85,6 +86,7 @@ def _make_case_rows(rows: list[dict]) -> list[dict]:
                 "tags": [r["category"], r["difficulty"]],
                 "metadata": {
                     "expected_evidence": r["expected_evidence"],
+                    "evidence_facts": facts.get(r["case_id"], []),
                     "expected_document_ids": r["expected_document_ids"],
                     "review_status": r["metadata"].get("review_status"),
                 },
@@ -115,15 +117,17 @@ def run_a(args) -> int:
 
     评估协议 v2（本次修复）：
     - document_recall（native 专属）：期望文档 slug 在检索来源中 → 1.0
-    - evidence_recall：期望证据的 数字+邻近实体 共现片段命中 ≥50%
+    - evidence_recall：结构化事实全部命中，或原文片段命中 ≥50%
     无答案题（refusal_expected）剔除——拒答需问答级实验单独评估。
     旧协议（contains @ expected_answer）结果保留在 results/experiment_a_v1_baseline.json。
     """
     from app.core.db import SessionLocal
     from app.evaluation.runner import run_experiment
+    from app.rag.vector import default_embedder
     from app.evaluation.schemas import Case, Dataset, EvaluatorSpec, ExperimentConfig
 
     rows = _load_dataset_rows()
+    details = []
     case_rows = _make_case_rows(rows)
     cases = [Case(**c) for c in case_rows]
     dataset = Dataset(id="exp-a-retrieval", name=f"enterprise-risk-{len(cases)}", cases=cases)
@@ -159,18 +163,16 @@ def run_a(args) -> int:
             t0 = time.perf_counter()
             try:
                 res = run_experiment(db, dataset, cfg, experiment_id=f"a-{plan['label']}-{uuid.uuid4().hex[:6]}")
+                for case in res.case_results:
+                    details.append({
+                        "plan": plan["label"], "case_id": case.case_id, "status": case.status,
+                        "sources": [h.get("source") for h in case.trace.get("hits", [])],
+                        "scores": [score.to_dict() for score in case.scores],
+                        "error": case.error,
+                    })
                 results[plan["label"]] = {
-                    "status": "ok",
-                    # V0.9.1 四态口径：解读用 valid_pass_rate + eval_coverage
-                    "valid_pass_rate": round(res.valid_pass_rate, 4) if res.valid_pass_rate is not None else None,
-                    "eval_coverage": round(res.eval_coverage, 4),
-                    "status_counts": {
-                        "passed": res.n_passed,
-                        "failed": res.n_failed,
-                        "skipped": res.n_skipped,
-                        "error": res.n_error,
-                        "partial": res.n_partial,
-                    },
+                    "status": "ok" if not res.n_error else "error",
+                    **res.rates,
                     "per_evaluator": res.per_evaluator,
                     "p50_ms": res.latency_p50_ms,
                     "p95_ms": res.latency_p95_ms,
@@ -183,21 +185,54 @@ def run_a(args) -> int:
     finally:
         db.close()
 
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    detail_file = RESULTS_DIR / "experiment_a_v3_cases.jsonl"
+    with detail_file.open("w", encoding="utf-8", newline="\n") as stream:
+        for item in details:
+            print(json.dumps(item, ensure_ascii=False), file=stream)
     payload = {
-        "experiment": "A: native vs lightrag retrieval (eval protocol v2)",
-        "dataset": f"enterprise-risk-{len(cases)}（60 题剔除 {60 - len(cases)} 道无答案题后参与检索实验）",
-        "eval_protocol": (
-            "v2（V0.9.1）：document_recall（期望文档 slug 命中）+ evidence_recall"
-            "（期望证据数字+实体共现片段命中≥50%）。负样本已验证：错误企业的相同数值不命中。"
-            "v1（contains @ expected_answer）因无法区分证据来源已废弃，其结果存于 experiment_a_v1_baseline.json。"
-        ),
-        "comparability_note": (
-            "native 与 lightrag 的命中内容可比（证据/来源/延迟）；分数量纲不可比。"
-            "document_recall 仅 native 适用（lightrag 来源粒度不同，只跑 evidence_recall）。"
-        ),
+        "experiment": "A: native vs lightrag retrieval (eval protocol v3)",
+        "dataset": dataset.name,
+        "embedder": default_embedder().name,
+        "native_index": args.native_index,
+        "graph_index": args.graph_index,
+        "excluded_refusals": [r["case_id"] for r in rows if r["metadata"].get("refusal_expected")],
+        "structured_cases": sum(bool(c.metadata.get("evidence_facts")) for c in cases),
         "results": results,
     }
-    return _emit("experiment_a", payload, results)
+    _emit("experiment_a_v3", payload, results)
+    render_report(RESULTS_DIR / "experiment_a_v3.json")
+    return int(any(row["status"] == "error" for row in results.values()))
+
+
+def render_report(path: Path) -> None:
+    """只读取已保存的实验结果，保证表格与 JSON 使用同一批统计量。"""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    lines = [
+        "# 实验 A · 检索协议 v3", "",
+        f"嵌入模型 {data['embedder']}。题集 {data['dataset']}，其中 {data['structured_cases']} 题使用结构化事实。"
+        f"另有 {len(data['excluded_refusals'])} 道拒答题留给问答评估。",
+        "",
+        "| 方案 | 状态 | 有效通过率 | 覆盖率 | 文档召回均值 | 证据召回均值 | P50 / P95 (ms) |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    def pct(value):
+        return "—" if value is None else f"{value:.2%}"
+
+    for name, row in data["results"].items():
+        metrics = row.get("per_evaluator", {})
+        timing = f"{row['p50_ms']} / {row['p95_ms']}" if "p50_ms" in row else "—"
+        lines.append(
+            f"| {name} | {row['status']} | {pct(row.get('valid_pass_rate'))} | "
+            f"{pct(row.get('eval_coverage'))} | {pct(metrics.get('document_recall'))} | "
+            f"{pct(metrics.get('evidence_recall'))} | {timing} |"
+        )
+    lines.extend([
+        "", "股权和担保重点题按来源校验每条标注事实，其余题按标注摘录匹配，不能识别所有同义改写。",
+        "Native 同时要求命中期望文档，LightRAG 仅评估证据。跨引擎不按整体通过率排名。",
+        "跳过和错误原因见[汇总](results/experiment_a_v3.json)，逐题来源与评分见[明细](results/experiment_a_v3_cases.jsonl)。",
+    ])
+    (path.parent.parent / "01-retrieval-v3.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def run_b(args) -> int:

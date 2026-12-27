@@ -27,10 +27,10 @@ python -m pytest tests/test_eval_correctness.py tests/test_evaluation.py tests/t
 
 建议以完整判定为主口径，保留旧字段供历史客户端读取。
 
-- [ ] 每个样本只计入 passed、failed、partial、skipped、error 之一。五类数量之和必须等于样本总数。
-- [ ] 有效数为 passed + failed，覆盖率为有效数除以总数，有效通过率为 passed 除以有效数。有效数为零时通过率返回 null，页面显示“不可用”。另列 partial 数量和原因。
-- [ ] [service.py](../backend/app/evaluation/service.py) 的列表、落库回读及跨实验对比保留新统计字段。[Evaluation Lab](../frontend/src/pages/EvaluationLab.tsx) 的列表、详情与对比表统一展示有效通过率、覆盖率及状态分布。旧记录缺失字段时标明旧口径。
-- [ ] 对比页排除无有效样本的实验，不把缺失指标补成零。不同协议或样本集分开展示，禁止自动选出跨口径的最优方案。
+- [x] 每个样本只计入 passed、failed、partial、skipped、error 之一。五类数量之和必须等于样本总数。
+- [x] 有效数为 passed + failed，覆盖率为有效数除以总数，有效通过率为 passed 除以有效数。有效数为零时通过率返回 null，页面显示“不可用”。另列 partial 数量和原因。
+- [x] [service.py](../backend/app/evaluation/service.py) 的列表、落库回读及跨实验对比保留新统计字段。[Evaluation Lab](../frontend/src/pages/EvaluationLab.tsx) 的列表、详情与对比表统一展示有效通过率、覆盖率及状态分布。旧记录缺失字段时标明旧口径。
+- [x] 对比页排除无有效样本的实验，不把缺失指标补成零。对不同协议或样本集标识数据集并限制排名，禁止自动选出跨口径的最优方案。
 
 | 验收输入 | 期望结果 |
 | --- | --- |
@@ -43,17 +43,27 @@ python -m pytest tests/test_eval_correctness.py tests/test_evaluation.py tests/t
 
 [EvidenceRecallEvaluator](../backend/app/evaluation/rag_metrics.py) 采用数字前后各六个字符匹配，窗口可能没有企业名。用 `fact-001` 实测，“另一集团持有另一家科技有限公司：持股比例 65%，主业为光伏组件制造。”仍得到 1.0 分。该复现针对单项证据指标，文档指标可能另外拦截。
 
-- [ ] 为重点样本标注企业 ID、关系、对象、数值、单位及来源。按单条证据核对归属，禁止把不同片段里的主体和数字拼成同一事实。多跳题逐条验证关系后再检查路径。
-- [ ] 加入同模板不同企业、同企业不同数值、同文档多企业、跨片段拼接、正确别名和比例单位转换用例。正确样本通过，错误归属不得分。
-- [ ] 区分检索成功但零命中、缺少标注、执行异常。对有证据标注的题，正常空召回记失败，缺标注记跳过，调用异常记错误。
-- [ ] 保留 v1、v2 原始结果。新协议单独存为 v3，先跑 54 道离线检索题并输出逐题来源、命中、未命中和评分理由。六道拒答题单独统计。
+- [x] 为重点样本标注企业 ID、关系、对象、数值、单位及来源。按单条证据核对归属，禁止把不同片段里的主体和数字拼成同一事实。多跳题逐条验证关系后再检查路径。
+- [x] 加入同模板不同企业、同企业不同数值、同文档多企业、跨片段拼接、正确别名和比例单位转换用例。正确样本通过，错误归属不得分。
+- [x] 区分检索成功但零命中、缺少标注、执行异常。对有证据标注的题，正常空召回记失败，缺标注记跳过，调用异常记错误。
+- [x] 保留 v1、v2 原始结果。新协议单独存为 v3，先跑 54 道离线检索题并输出逐题来源、命中、未命中和评分理由。六道拒答题单独统计。
 
 ### 2.3 修正计时和实验报告
 
-- [ ] [RAGQATarget](../backend/app/evaluation/targets.py) 把 `trace.returned` 写入 `retrieval_latency_ms`，该值实际为命中条数。改为单调时钟计时，分别记录召回条数、检索耗时、生成耗时和总耗时。用固定时钟测试相同条数、不同耗时。
-- [ ] 从同一份 JSON 生成报告表格并校验。当前 [实验 A 报告](experiments/01-native-vs-lightrag.md) 写 2/3 ms，JSON 为 3/5 ms。修正文中 v1 与 v2 分数方向的矛盾，移除跨协议优劣结论。
+- [x] [RAGQATarget](../backend/app/evaluation/targets.py) 把 `trace.returned` 写入 `retrieval_latency_ms`，该值实际为命中条数。改为单调时钟计时，分别记录召回条数、检索耗时、生成耗时和总耗时。用固定时钟测试相同条数、不同耗时。
+- [x] 从同一份 JSON 生成报告表格并校验。当前 [实验 A 报告](experiments/01-native-vs-lightrag.md) 写 2/3 ms，JSON 为 3/5 ms。修正文中 v1 与 v2 分数方向的矛盾，移除跨协议优劣结论。
 
 **合并前检查**：后端全量 pytest、Ruff、前端 build 和 lint 通过。在临时数据库验证迁移和实验落库回读。浏览器验证全跳过、部分评估、正常完成三类记录。保存提交号及验证结果。当前分支包含此前集成分支的全部改动，合并前同时审阅相对 develop 的完整差异。
+
+### 2.4 验收记录
+
+- 状态聚合修复前，单条部分评估同时计入通过和部分评估。修复后部分评估单独计数，有效通过率为空。五类各一条的测试通过，覆盖率 40%，有效通过率 50%。DeepEval 显式跳过且携带错误说明时保留跳过状态。
+- 计时修复前，返回一条命中时两次检索均显示 1 ms。固定时钟测试现在分别得到 125 和 250 ms，生成耗时均为 500 ms。
+- [v3 检索报告](experiments/01-retrieval-v3.md) 由结果 JSON 生成。使用临时 SQLite 库迁移至 head，导入 12 份虚构材料，得到 12 个片段。54 道题 × 4 种方案的 216 条明细均已核对，无重复或缺失。9 道题按结构化事实评分，余下 45 道按原文摘录评分。六道拒答题只记录排除清单，尚未测拒答准确率。
+- 从混合检索切到确定性重排，11 题失去通过判定，3 题恢复通过。fact-001 的股权概况和 hop-002 的担保台账从第一名掉出前五，para-001 的新能源财报进入前五。下一步固定候选集逐项关闭长度惩罚和短语加分，记录排名变化，再判断原因。
+- 临时数据库验收通过。浏览器检查了正常完成、部分评估和全部跳过三类记录，以及详情中的缺标注原因和有效实验不足时的对比行为。Ruff、前端构建及 lint 通过，仍有依赖弃用、React effect 和包体积警告。
+- 沙箱长路径下四个 LightRAG 用例写入临时文件失败；改用系统临时目录后全量 333 项通过。随后新增两条测试并调整状态、标注和评分细节，最终定向复测 26 项通过。两次成功运行退出码均为 0，未调用付费模型。测试禁用了 DeepEval 的 pytest 插件，官方指标适配器测试仍执行。
+- 复测命令（backend 目录，使用项目虚拟环境）：`python -m pytest -p no:deepeval -p no:cacheprovider`。在隔离数据库中先执行 `python -m alembic upgrade head`、`python -m examples.enterprise_risk.scripts.import_documents --index-mode native --rebuild`，再执行 `python -m examples.enterprise_risk.scripts.run_experiments --exp a`。离线复现需要清空模型密钥，运行会更新 v3 报告与明细。
 
 ## 3. P1 · V0.9.2 检索与裁判实验
 
