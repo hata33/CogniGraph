@@ -16,6 +16,7 @@ import type {
   EvalExperimentSummary,
   EvaluatorInfo,
   EvidenceInfo,
+  GraphIndexInfo,
   LLMLog,
   ModelInfo,
   OntologyInfo,
@@ -23,6 +24,8 @@ import type {
   RelationDetail,
   RuleDetail,
   RunStateSnapshot,
+  UnifiedCompareResult,
+  UnifiedSearchResult,
   ValidationIssue,
   RagCompareResult,
   RagSearchResult,
@@ -91,11 +94,16 @@ export const api = {
   },
   document: (id: number) => request<DocDetail>(`/api/documents/${id}`),
   deleteDocument: (id: number) => request<void>(`/api/documents/${id}`, { method: 'DELETE' }),
-  uploadText: (filename: string, content: string, chunkStrategy = 'window') =>
-    request<DocSummary>('/api/documents/text', json({ filename, content, chunk_strategy: chunkStrategy })),
-  uploadFile: async (file: File) => {
+  uploadText: (filename: string, content: string, chunkStrategy = 'window', indexMode = 'native', indexName = 'default') =>
+    request<DocSummary>(
+      '/api/documents/text',
+      json({ filename, content, chunk_strategy: chunkStrategy, index_mode: indexMode, index_name: indexName }),
+    ),
+  uploadFile: async (file: File, indexMode = 'native', indexName = 'default') => {
     const form = new FormData()
     form.append('file', file)
+    form.append('index_mode', indexMode)
+    form.append('index_name', indexName)
     // 不能手动设 Content-Type，交给浏览器带 boundary
     return request<DocSummary>('/api/documents', { method: 'POST', body: form })
   },
@@ -157,6 +165,7 @@ export const evalApi = {
     target_type: string
     target_config: Record<string, unknown>
     evaluators: { type: string; params?: Record<string, unknown>; weight?: number }[]
+    provider?: 'native' | 'deepeval'
   }) => request<{ experiment_id: string; summary: EvalExperimentDetail['result']; label: string }>('/api/eval/experiments/run', json(body)),
   experiments: (datasetId?: string) =>
     request<{ experiments: EvalExperimentSummary[] }>(
@@ -232,6 +241,39 @@ export const ragApi = {
   search: (body: { query: string; mode?: string; top_k?: number; rewrite?: boolean; rerank?: boolean | string }) =>
     request<RagSearchResult>('/api/rag/search', json(body)),
   compare: (body: { query: string; top_k?: number }) => request<RagCompareResult>('/api/rag/compare', json(body)),
+  unifiedSearch: (body: {
+    query: string
+    provider: 'native' | 'lightrag'
+    mode: string
+    top_k?: number
+    index_name?: string
+    rerank?: boolean
+    rewrite?: boolean
+    only_context?: boolean
+  }) => request<UnifiedSearchResult>('/api/rag/unified/search', json(body)),
+  unifiedCompare: (body: { query: string; top_k?: number; index_name?: string; plans?: Record<string, string>[] }) =>
+    request<UnifiedCompareResult>('/api/rag/unified/compare', json(body)),
+  graphIndexes: () => request<{ indexes: GraphIndexInfo[] }>('/api/rag/graph/indexes'),
+  graphBuild: (name: string, body?: { document_ids?: number[]; force?: boolean }) =>
+    request<{ index: string; status: string; built?: number; failed?: number; build_ms?: number }>(
+      `/api/rag/graph/indexes/${encodeURIComponent(name)}/build`,
+      json(body ?? {}),
+    ),
+}
+
+// ---- 评估框架 Provider（V0.8） ----
+
+export const providerApi = {
+  list: () =>
+    request<{
+      providers: {
+        provider: string
+        description: string
+        engine: string
+        deepeval_version?: string
+        judge_model?: string
+      }[]
+    }>('/api/eval/providers'),
 }
 
 export const evalVersionApi = {

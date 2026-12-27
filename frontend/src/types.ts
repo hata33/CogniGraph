@@ -403,3 +403,58 @@ export interface ExtractReport {
   evidence_count: number
   model: string
 }
+
+// ---- V0.8 统一检索 / 图谱索引 / 评估 Provider ----
+
+export interface UnifiedHit {
+  content: string
+  source: string | null
+  score: number | null
+  chunk_id: number | null
+  document_id: number | null
+  rank_scores: Record<string, number>
+  reference_id: string | null
+}
+
+export interface UnifiedSearchResult {
+  query: string
+  provider: string
+  mode: string
+  hits: UnifiedHit[]
+  context: string | null
+  answer: string | null
+  sources: string[]
+  entities: { entity_name: string; entity_type: string; description: string; file_path: string }[] | null
+  relations: { src_id: string; tgt_id: string; description: string; keywords: string }[] | null
+  latency_ms: number
+  trace: Record<string, unknown>
+  warnings: string[]
+}
+
+export interface UnifiedCompareResult {
+  query: string
+  results: Record<string, UnifiedSearchResult>
+  native_overlap: Record<string, number>
+}
+
+export interface GraphIndexInfo {
+  name: string
+  status: 'pending' | 'building' | 'ready' | 'failed'
+  generation: number
+  embedder: string | null
+  embedding_dim: number | null
+  doc_count: number
+  documents: Record<string, number> | null
+  error: string | null
+  build_ms: number | null
+  build_started_at: string | null
+  build_finished_at: string | null
+}
+
+export interface EvalProviderInfo {
+  provider: string
+  description: string
+  engine: string
+  deepeval_version?: string
+  judge_model?: string
+}

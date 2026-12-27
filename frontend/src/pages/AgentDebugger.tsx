@@ -86,14 +86,27 @@ function eventDesc(e: AgentEvent): string {
       return `${d.tool ?? ''}: ${label}${d.reason ? ` — ${String(d.reason).slice(0, 60)}` : ''}`
     }
     case 'approval_requested':
-      return `${d.tool ?? ''} ${JSON.stringify(d.arguments ?? {}).slice(0, 80)}`
+      return `${d.tool ?? ''} ${JSON.stringify(d.arguments ?? {}).slice(0, 80)}${d.batch_size != null ? `（批次 ${Number(d.batch_index ?? 0) + 1}/${d.batch_size}，恢复后继续其余工具）` : ''}`
     case 'approval_received':
       return `${d.approved ? '批准' : '拒绝'} by ${d.by ?? '—'}`
     case 'tool_called':
       return `${d.tool ?? ''} ${JSON.stringify(d.arguments ?? {}).slice(0, 70)}`
     case 'tool_returned': {
       const isErr = d.is_error ? '❌ ' : d.cached ? '⚡ ' : d.rejected ? '🚫 ' : ''
-      return `${d.tool ?? ''}: ${isErr}${JSON.stringify(d.result ?? {}).slice(0, 90)}`
+      let extra = ''
+      const r = d.result as Record<string, unknown> | undefined
+      if (!d.is_error && d.tool === 'search_graph' && r) {
+        // 图谱检索：显示实体/关系/截断摘要（V0.8）
+        const ents = (r.entities as unknown[] | undefined)?.length ?? 0
+        const rels = (r.relations as unknown[] | undefined)?.length ?? 0
+        const tr = r.truncated as Record<string, number> | undefined
+        const truncated = tr ? Object.values(tr).some((v) => v > 0) : false
+        extra = ` · 实体 ${ents} / 关系 ${rels}${truncated ? '（超预算截断）' : ''}`
+      }
+      if (!d.is_error && d.tool === 'search_knowledge' && r) {
+        extra = ` · 命中 ${r.hit_count ?? '—'}`
+      }
+      return `${d.tool ?? ''}: ${isErr}${JSON.stringify(d.result ?? {}).slice(0, 90)}${extra}`
     }
     case 'checkpoint_saved':
       return `原因 ${d.reason ?? ''} · 状态 ${d.status ?? ''}`

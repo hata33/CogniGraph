@@ -1,8 +1,9 @@
-import { DeleteOutlined, FileTextOutlined, InboxOutlined } from '@ant-design/icons'
+import { ApartmentOutlined, DeleteOutlined, FileTextOutlined, InboxOutlined, ReloadOutlined } from '@ant-design/icons'
 import {
   Alert,
   App,
   Button,
+  Card,
   Drawer,
   Empty,
   Input,
@@ -17,8 +18,8 @@ import {
 import type { ColumnsType } from 'antd/es/table'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { api, errorText } from '../api/client'
-import type { DocDetail, DocSummary } from '../types'
+import { api, errorText, ragApi } from '../api/client'
+import type { DocDetail, DocSummary, GraphIndexInfo } from '../types'
 
 const STATUS_COLOR: Record<string, string> = {
   uploaded: 'default',
@@ -48,12 +49,16 @@ export default function KnowledgeHub() {
   const [textName, setTextName] = useState('')
   const [textContent, setTextContent] = useState('')
   const [filter, setFilter] = useState<'all' | 'failed'>('all')
+  // V0.8 双索引：上传时选择索引策略；图谱索引状态面板
+  const [indexMode, setIndexMode] = useState<'native' | 'lightrag' | 'dual'>('native')
+  const [graphIndexes, setGraphIndexes] = useState<GraphIndexInfo[]>([])
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const { documents } = await api.documents(filter === 'failed' ? { status: 'failed' } : undefined)
       setDocs(documents)
+      setGraphIndexes((await ragApi.graphIndexes()).indexes)
       setError(null)
     } catch (e) {
       setError(errorText(e))
@@ -133,9 +138,12 @@ export default function KnowledgeHub() {
 
   const upload = async (file: File) => {
     try {
-      const doc = await api.uploadFile(file)
+      const doc = await api.uploadFile(file, indexMode)
       if (doc.status === 'failed') message.warning(`解析失败：${doc.error}`)
-      else message.success(`已入库：${doc.filename}`)
+      else {
+        message.success(`已入库：${doc.filename}`)
+        if (indexMode !== 'native') message.info('图谱索引在后台构建中（可在下方图谱面板查看进度）')
+      }
       await load()
     } catch (e) {
       message.error(errorText(e))
@@ -145,11 +153,21 @@ export default function KnowledgeHub() {
   const submitText = async () => {
     if (!textName.trim() || !textContent.trim()) return
     try {
-      const doc = await api.uploadText(textName.trim(), textContent)
+      const doc = await api.uploadText(textName.trim(), textContent, 'window', indexMode)
       message.success(`已入库：${doc.filename}`)
       setTextOpen(false)
       setTextName('')
       setTextContent('')
+      await load()
+    } catch (e) {
+      message.error(errorText(e))
+    }
+  }
+
+  const retryGraphBuild = async (name: string) => {
+    try {
+      const r = await ragApi.graphBuild(name)
+      message.info(`图谱构建：${r.status}${r.built != null ? `（成功 ${r.built}${r.failed ? `，失败 ${r.failed}` : ''}）` : ''}`)
       await load()
     } catch (e) {
       message.error(errorText(e))
@@ -205,7 +223,84 @@ export default function KnowledgeHub() {
         <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
           支持 PDF / DOCX / XLSX / Markdown / TXT，最大 50MB
         </Typography.Text>
+        <Space style={{ marginTop: 12 }}>
+          <Typography.Text type="secondary">索引策略：</Typography.Text>
+          <Segmented
+            value={indexMode}
+            onChange={(v) => setIndexMode(v as 'native' | 'lightrag' | 'dual')}
+            options={[
+              { label: '仅 Native RAG', value: 'native' },
+              { label: '仅 LightRAG', value: 'lightrag' },
+              { label: '双索引', value: 'dual' },
+            ]}
+          />
+        </Space>
       </div>
+
+      <Card size="small" title={<Space><ApartmentOutlined />图谱索引状态（LightRAG）</Space>}
+        extra={
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => void load()}>
+            刷新
+          </Button>
+        }
+      >
+        <Table
+          rowKey="name"
+          size="small"
+          pagination={false}
+          dataSource={graphIndexes}
+          columns={[
+            { title: '索引', dataIndex: 'name' },
+            {
+              title: '状态',
+              dataIndex: 'status',
+              width: 90,
+              render: (s: GraphIndexInfo['status']) => (
+                <Tag color={s === 'ready' ? 'green' : s === 'failed' ? 'red' : s === 'building' ? 'blue' : 'default'}>{s}</Tag>
+              ),
+            },
+            { title: '文档数', dataIndex: 'doc_count', width: 80 },
+            {
+              title: '文档明细',
+              dataIndex: 'documents',
+              width: 220,
+              render: (d: GraphIndexInfo['documents']) =>
+                d ? Object.entries(d).map(([k, v]) => <Tag key={k}>{k}: {v}</Tag>) : '—',
+            },
+            {
+              title: '构建耗时',
+              dataIndex: 'build_ms',
+              width: 100,
+              render: (v: number | null) => (v != null ? `${(v / 1000).toFixed(1)}s` : '—'),
+            },
+            {
+              title: '最后完成',
+              dataIndex: 'build_finished_at',
+              width: 170,
+              render: (v: string | null) => (v ? new Date(v).toLocaleString() : '—'),
+            },
+            {
+              title: '操作',
+              width: 110,
+              render: (_: unknown, r: GraphIndexInfo) => (
+                <Space>
+                  {r.status === 'failed' && (
+                    <Button size="small" type="link" onClick={() => void retryGraphBuild(r.name)}>
+                      重试失败项
+                    </Button>
+                  )}
+                  {r.error && (
+                    <Typography.Text type="danger" style={{ fontSize: 12 }} title={r.error}>
+                      {r.error.slice(0, 40)}
+                    </Typography.Text>
+                  )}
+                </Space>
+              ),
+            },
+          ]}
+          locale={{ emptyText: <Empty description="尚无图谱索引——上传时选择 LightRAG / 双索引，或在 RAG Playground 手动构建" /> }}
+        />
+      </Card>
 
       <Table<DocSummary>
         rowKey="id"

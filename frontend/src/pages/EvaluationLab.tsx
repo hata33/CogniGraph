@@ -28,13 +28,14 @@ import {
 import { App as AntApp } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 
-import { evalApi, evalVersionApi, errorText } from '../api/client'
+import { evalApi, evalVersionApi, errorText, providerApi } from '../api/client'
 import type {
   CaseResult,
   CompareResult,
   EvalDataset,
   EvalExperimentDetail,
   EvalExperimentSummary,
+  EvalProviderInfo,
   EvaluatorInfo,
 } from '../types'
 
@@ -64,6 +65,8 @@ export default function EvaluationLab() {
   const [topK, setTopK] = useState(3)
   const [metric, setMetric] = useState('recall')
   const [useJudge, setUseJudge] = useState(false)
+  const [provider, setProvider] = useState<'native' | 'deepeval'>('native')
+  const [providers, setProviders] = useState<EvalProviderInfo[]>([])
 
   // 详情 / 对比
   const [detail, setDetail] = useState<EvalExperimentDetail | null>(null)
@@ -74,10 +77,16 @@ export default function EvaluationLab() {
 
   const load = useCallback(async () => {
     try {
-      const [ds, ex, ev] = await Promise.all([evalApi.datasets(), evalApi.experiments(), evalApi.evaluators()])
+      const [ds, ex, ev, pv] = await Promise.all([
+        evalApi.datasets(),
+        evalApi.experiments(),
+        evalApi.evaluators(),
+        providerApi.list().catch(() => ({ providers: [] as EvalProviderInfo[] })),
+      ])
       setDatasets(ds.datasets)
       setExperiments(ex.experiments)
       setEvaluators(ev.evaluators)
+      setProviders(pv.providers)
     } catch (e) {
       setError(errorText(e))
     }
@@ -105,14 +114,22 @@ export default function EvaluationLab() {
   const run = () =>
     wrap(async () => {
       if (!runDataset) return
-      const evaluators: { type: string; params?: Record<string, unknown> }[] = [{ type: 'ranking', params: { metric, k: topK } }]
+      // provider=deepeval 时走官方指标集（ranking 是 native 独有，deepeval 不支持）
+      const evaluators: { type: string; params?: Record<string, unknown> }[] =
+        provider === 'deepeval'
+          ? [
+              { type: 'faithfulness', params: { threshold: 0.5 } },
+              { type: 'contextual_recall', params: { threshold: 0.5 } },
+            ]
+          : [{ type: 'ranking', params: { metric, k: topK } }]
       if (useJudge) evaluators.push({ type: 'llm_judge', params: { criteria: '回答是否正确且完整' } })
       const r = await evalApi.runExperiment({
         dataset_id: runDataset,
-        label: runLabel || `${mode}@${new Date().toISOString().slice(5, 16)}`,
+        label: runLabel || `${provider}:${mode}@${new Date().toISOString().slice(5, 16)}`,
         target_type: 'rag',
         target_config: { mode, top_k: topK },
         evaluators,
+        provider,
       })
       setRunLabel('')
       await load()
@@ -221,19 +238,37 @@ export default function EvaluationLab() {
           options={datasets.map((d) => ({ value: d.dataset_id, label: `${d.name} (${d.case_count ?? d.cases?.length ?? '?'} cases)` }))}
         />
         <Input placeholder="实验标签" value={runLabel} onChange={(e) => setRunLabel(e.target.value)} style={{ width: 180 }} />
-        <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} options={[
-          { value: 'bm25', label: 'BM25' },
-          { value: 'vector', label: '向量' },
-          { value: 'hybrid', label: 'Hybrid' },
-        ]} optionType="button" />
-        <span>top_k</span>
-        <InputNumber min={1} max={10} value={topK} onChange={(v) => setTopK(v ?? 3)} />
-        <Select value={metric} onChange={setMetric} style={{ width: 130 }} options={[
-          { value: 'recall', label: 'Recall@K' },
-          { value: 'mrr', label: 'MRR' },
-          { value: 'precision', label: 'Precision@K' },
-          { value: 'ndcg', label: 'NDCG@K' },
-        ]} />
+        <Select
+          value={provider}
+          onChange={(v) => setProvider(v)}
+          style={{ width: 200 }}
+          options={providers.map((p) => ({
+            value: p.provider as 'native' | 'deepeval',
+            label: p.provider === 'native' ? 'Native（自研）' : `DeepEval${p.deepeval_version ? ` ${p.deepeval_version}` : ''}`,
+            disabled: false,
+          }))}
+        />
+        {provider === 'native' ? (
+          <>
+            <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} options={[
+              { value: 'bm25', label: 'BM25' },
+              { value: 'vector', label: '向量' },
+              { value: 'hybrid', label: 'Hybrid' },
+            ]} optionType="button" />
+            <span>top_k</span>
+            <InputNumber min={1} max={10} value={topK} onChange={(v) => setTopK(v ?? 3)} />
+            <Select value={metric} onChange={setMetric} style={{ width: 130 }} options={[
+              { value: 'recall', label: 'Recall@K' },
+              { value: 'mrr', label: 'MRR' },
+              { value: 'precision', label: 'Precision@K' },
+              { value: 'ndcg', label: 'NDCG@K' },
+            ]} />
+          </>
+        ) : (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            官方指标：Faithfulness + ContextualRecall（Judge 走 LLM Gateway；无密钥时记 skipped 不计失败）
+          </Typography.Text>
+        )}
         <Radio.Group value={useJudge ? 'on' : 'off'} onChange={(e) => setUseJudge(e.target.value === 'on')} options={[
           { value: 'off', label: '仅确定性' },
           { value: 'on', label: '+LLM 裁判' },
