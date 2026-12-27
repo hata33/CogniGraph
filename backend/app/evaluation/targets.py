@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -148,7 +148,101 @@ class AgentTarget(Target):
         )
 
 
-TARGET_TYPES: dict[str, type[Target]] = {"function": FunctionTarget, "rag": RagTarget, "agent": AgentTarget}
+# ---------- LightRAG（V0.8 M4.1） ----------
+
+
+class LightRAGTarget(Target):
+    """LightRAG 检索目标（实验 A 图谱侧）。config: mode / top_k / index_name。
+
+    output = 检索到的证据文本列表（与 RagTarget 的 chunk_id 列表不同——LightRAG
+    不映射 native chunk，对照实验统一比较"内容 + 来源"维度）；
+    trace = chunks / entities / relations / references（供归因与人工分析）。
+    """
+
+    type = "lightrag"
+
+    def __init__(self, db: Session, config: dict[str, Any] | None = None) -> None:
+        self.db = db
+        self.config = config or {}
+
+    def run(self, case_input: Any) -> TargetOutput:
+        from app.rag.unified import LightRAGRetriever, RetrievalRequest
+
+        req = RetrievalRequest(
+            query=str(case_input),
+            provider="lightrag",
+            mode=self.config.get("mode", "hybrid"),
+            top_k=self.config.get("top_k", 5),
+            index_name=self.config.get("index_name", "default"),
+            only_context=True,
+        )
+        r = LightRAGRetriever(self.db).retrieve(req)
+        output = [h.content for h in r.hits]
+        return TargetOutput(
+            output=output,
+            trace={
+                "mode": r.mode,
+                "chunks": output,
+                "hits": [{"content": h.content, "source": h.source} for h in r.hits],
+                "entities": r.entities or [],
+                "relations": r.relations or [],
+                "sources": r.sources,
+                "warnings": r.warnings,
+                "latency_ms": r.latency_ms,
+            },
+            latency_ms=r.latency_ms,
+            error=(r.warnings[0] if r.warnings and "failed" in r.warnings[0] else None),
+        )
+
+
+class UnifiedRetrievalTarget(Target):
+    """统一检索目标：provider 可配（native/lightrag），同一 Target 语义跑实验 A。"""
+
+    type = "unified"
+
+    def __init__(self, db: Session, config: dict[str, Any] | None = None) -> None:
+        self.db = db
+        self.config = config or {}
+
+    def run(self, case_input: Any) -> TargetOutput:
+        from app.rag.unified import RetrievalRequest, retrieve
+
+        req = RetrievalRequest(
+            query=str(case_input),
+            provider=self.config.get("provider", "native"),
+            mode=self.config.get("mode", "hybrid"),
+            top_k=self.config.get("top_k", 5),
+            candidate_k=self.config.get("candidate_k"),
+            index_name=self.config.get("index_name", "default"),
+            category=self.config.get("category"),
+            rerank=self.config.get("rerank", False),
+            rewrite=self.config.get("rewrite", False),
+            only_context=True,
+        )
+        r = retrieve(self.db, req)
+        return TargetOutput(
+            output=[h.content for h in r.hits],
+            trace={
+                "provider": r.provider,
+                "mode": r.mode,
+                "hits": [asdict(h) for h in r.hits],
+                "sources": r.sources,
+                "entities": r.entities or [],
+                "relations": r.relations or [],
+                "warnings": r.warnings,
+            },
+            latency_ms=r.latency_ms,
+            error=(r.warnings[0] if r.warnings and "failed" in r.warnings[0] else None),
+        )
+
+
+TARGET_TYPES: dict[str, type[Target]] = {
+    "function": FunctionTarget,
+    "rag": RagTarget,
+    "agent": AgentTarget,
+    "lightrag": LightRAGTarget,
+    "unified": UnifiedRetrievalTarget,
+}
 
 
 def create_target(target_type: str, db: Session | None, config: dict[str, Any] | None) -> Target:
