@@ -1,0 +1,267 @@
+{
+  "experiment": "A: native vs lightrag retrieval",
+  "dataset": "enterprise-risk-60 (60 cases, fictional)",
+  "comparability_note": "native 与 lightrag 的 hit 内容可比（证据命中率、来源、延迟）；分数量纲不可比——native 为 RRF 融合分，lightrag 为内部权重。contains 指标按证据文本片段命中比例判定（all_required=False，ratio≥0.5 通过）。",
+  "results": {
+    "A1-native-bm25": {
+      "status": "ok",
+      "pass_rate": 0.25,
+      "mean_score": 0.25,
+      "p50_ms": 1,
+      "p95_ms": 2,
+      "per_tag": {
+        "直接事实查询": {
+          "pass_rate": 0.8,
+          "mean_score": 0.8,
+          "n": 10
+        },
+        "easy": {
+          "pass_rate": 0.8,
+          "mean_score": 0.8,
+          "n": 10
+        },
+        "medium": {
+          "pass_rate": 0.25,
+          "mean_score": 0.25,
+          "n": 24
+        },
+        "同义改写查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "hard": {
+          "pass_rate": 0.038461538461538464,
+          "mean_score": 0.038461538461538464,
+          "n": 26
+        },
+        "多跳关系查询": {
+          "pass_rate": 0.1,
+          "mean_score": 0.1,
+          "n": 10
+        },
+        "跨文档综合查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "数值计算和规则判断": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "无答案及冲突证据问题": {
+          "pass_rate": 0.6,
+          "mean_score": 0.6,
+          "n": 10
+        }
+      },
+      "attribution": {
+        "none": 15,
+        "unknown": 45
+      },
+      "wall_s": 0.2,
+      "n": 60
+    },
+    "A2-native-vector": {
+      "status": "ok",
+      "pass_rate": 0.2333,
+      "mean_score": 0.2333,
+      "p50_ms": 2,
+      "p95_ms": 2,
+      "per_tag": {
+        "直接事实查询": {
+          "pass_rate": 0.7,
+          "mean_score": 0.7,
+          "n": 10
+        },
+        "easy": {
+          "pass_rate": 0.7,
+          "mean_score": 0.7,
+          "n": 10
+        },
+        "medium": {
+          "pass_rate": 0.25,
+          "mean_score": 0.25,
+          "n": 24
+        },
+        "同义改写查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "hard": {
+          "pass_rate": 0.038461538461538464,
+          "mean_score": 0.038461538461538464,
+          "n": 26
+        },
+        "多跳关系查询": {
+          "pass_rate": 0.1,
+          "mean_score": 0.1,
+          "n": 10
+        },
+        "跨文档综合查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "数值计算和规则判断": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "无答案及冲突证据问题": {
+          "pass_rate": 0.6,
+          "mean_score": 0.6,
+          "n": 10
+        }
+      },
+      "attribution": {
+        "none": 14,
+        "unknown": 46
+      },
+      "wall_s": 0.1,
+      "n": 60
+    },
+    "A3-native-hybrid": {
+      "status": "ok",
+      "pass_rate": 0.25,
+      "mean_score": 0.25,
+      "p50_ms": 2,
+      "p95_ms": 3,
+      "per_tag": {
+        "直接事实查询": {
+          "pass_rate": 0.8,
+          "mean_score": 0.8,
+          "n": 10
+        },
+        "easy": {
+          "pass_rate": 0.8,
+          "mean_score": 0.8,
+          "n": 10
+        },
+        "medium": {
+          "pass_rate": 0.25,
+          "mean_score": 0.25,
+          "n": 24
+        },
+        "同义改写查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "hard": {
+          "pass_rate": 0.038461538461538464,
+          "mean_score": 0.038461538461538464,
+          "n": 26
+        },
+        "多跳关系查询": {
+          "pass_rate": 0.1,
+          "mean_score": 0.1,
+          "n": 10
+        },
+        "跨文档综合查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "数值计算和规则判断": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "无答案及冲突证据问题": {
+          "pass_rate": 0.6,
+          "mean_score": 0.6,
+          "n": 10
+        }
+      },
+      "attribution": {
+        "none": 15,
+        "unknown": 45
+      },
+      "wall_s": 0.2,
+      "n": 60
+    },
+    "A4-native-hybrid-rerank": {
+      "status": "ok",
+      "pass_rate": 0.2,
+      "mean_score": 0.2,
+      "p50_ms": 2,
+      "p95_ms": 3,
+      "per_tag": {
+        "直接事实查询": {
+          "pass_rate": 0.6,
+          "mean_score": 0.6,
+          "n": 10
+        },
+        "easy": {
+          "pass_rate": 0.6,
+          "mean_score": 0.6,
+          "n": 10
+        },
+        "medium": {
+          "pass_rate": 0.25,
+          "mean_score": 0.25,
+          "n": 24
+        },
+        "同义改写查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "hard": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 26
+        },
+        "多跳关系查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "跨文档综合查询": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "数值计算和规则判断": {
+          "pass_rate": 0.0,
+          "mean_score": 0.0,
+          "n": 10
+        },
+        "无答案及冲突证据问题": {
+          "pass_rate": 0.6,
+          "mean_score": 0.6,
+          "n": 10
+        }
+      },
+      "attribution": {
+        "none": 12,
+        "unknown": 48
+      },
+      "wall_s": 0.2,
+      "n": 60
+    },
+    "A5-lightrag-naive": {
+      "status": "skipped",
+      "reason": "no LLM key: keyword extraction unavailable"
+    },
+    "A6-lightrag-local": {
+      "status": "skipped",
+      "reason": "no LLM key: keyword extraction unavailable"
+    },
+    "A7-lightrag-global": {
+      "status": "skipped",
+      "reason": "no LLM key: keyword extraction unavailable"
+    },
+    "A8-lightrag-hybrid": {
+      "status": "skipped",
+      "reason": "no LLM key: keyword extraction unavailable"
+    },
+    "A9-lightrag-mix": {
+      "status": "skipped",
+      "reason": "no LLM key: keyword extraction unavailable"
+    }
+  }
+}

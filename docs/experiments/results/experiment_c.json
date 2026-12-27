@@ -1,0 +1,18 @@
+{
+  "experiment": "C: ontology + lightrag + agent collaboration",
+  "status": "skipped",
+  "reason": "no LLM key: agent runtime cannot run",
+  "scene": "某集团有哪些存在债务风险的投资企业？这些企业之间是否存在关联担保关系？请给出风险等级、预警原因、计算依据和制度引用。",
+  "checklist": [
+    "1. Ontology 解析业务概念及规则（Enterprise/负债率/担保 概念 + 第五条/第十二条/第十五条规则）",
+    "2. LightRAG 检索企业关系和关联担保（search_graph，多跳链）",
+    "3. Native RAG 获取财务数据及制度原文（search_knowledge）",
+    "4. Calculator 进行数值计算（负债率验证、担保占比）",
+    "5. Rule Engine 执行确定性风险判断（apply_rules）",
+    "6. Agent Runtime 组织执行过程（HITL：对外报送动作需审批）",
+    "7. Context Engine 管理上下文预算（检索证据注入 + Token 截断）",
+    "8. Agent Debugger 展示完整轨迹（检索/规则/审批事件）",
+    "9. Evaluation System 验证执行过程和最终结果（trajectory + tool_correctness）",
+    "异常场景：财务数据缺失 / 制度版本冲突 / 证据冲突 / 工具选择错误 / 图谱索引不可用 / 预算耗尽 / 审批拒绝"
+  ]
+}
