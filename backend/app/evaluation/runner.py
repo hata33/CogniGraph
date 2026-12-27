@@ -32,19 +32,92 @@ def run_experiment(
     db: Session, dataset: Dataset, config: ExperimentConfig, *, experiment_id: str | None = None
 ) -> ExperimentResult:
     exp_id = experiment_id or f"exp_{uuid.uuid4().hex[:10]}"
-    evaluators = [(spec, create_evaluator(spec.type, spec.params)) for spec in config.evaluators]
-    if not evaluators:
+    if not config.evaluators:
         raise ValueError("config.evaluators is empty")
+    provider_exec = None
+    if config.provider != "native":
+        # 官方框架（deepeval）等非自研引擎：走统一 Provider 协议，实验 B 的对照路径
+        from app.evaluation.providers import evaluate_with, get_provider
+
+        provider = get_provider(config.provider)
+        for spec in config.evaluators:
+            errors = provider.validate_config(spec.type, spec.params)
+            if errors:
+                raise ValueError(f"provider {config.provider} config error: {errors}")
+        provider_exec = (evaluate_with, config.provider)
+    else:
+        for spec in config.evaluators:
+            if create_evaluator(spec.type, spec.params) is None:
+                raise ValueError(f"unknown native evaluator: {spec.type}")
     if config.max_workers > 1 and config.target_type != "agent" and len(dataset.cases) > 1:
-        case_results = _run_parallel(db, dataset, config, evaluators)
+        case_results = _run_parallel(db, dataset, config, provider_exec)
     else:
         target = create_target(config.target_type, db, config.target_config)
-        case_results = [_run_case(db, target, evaluators, config, case) for case in dataset.cases]
+        case_results = [_run_case(db, target, config, case, provider_exec) for case in dataset.cases]
 
     return _aggregate(exp_id, dataset, config, case_results)
 
 
-def _run_case(db: Session, target, evaluators, config: ExperimentConfig, case) -> CaseResult:
+def _score_case(config: ExperimentConfig, case, out, provider_exec) -> list[Score]:
+    """按 provider 语义给单 case 打分。provider_exec=None 走自研评估器。"""
+    if provider_exec is None:
+        scores: list[Score] = []
+        from app.evaluation.evaluators import create_evaluator
+
+        for spec in config.evaluators:
+            ev = create_evaluator(spec.type, spec.params)
+            try:
+                scores.append(ev.score(case, out.output, trace=out.trace))  # type: ignore[arg-type]
+            except Exception as e:  # noqa: BLE001 — 评估器抛错记为 0 分，不中断实验
+                scores.append(Score(spec.type, 0.0, {"error": str(e)}, passed=False))
+        return scores
+    evaluate_with, provider_name = provider_exec
+    from app.evaluation.providers import EvaluationSample
+
+    sample = EvaluationSample(
+        input=str(case.input),
+        actual_output=None if out.output is None else str(out.output),
+        expected_output=None if case.expected is None else str(case.expected),
+        context=[],
+        retrieval_context=[
+            str(h.get("content") or "") for h in (out.trace or {}).get("hits") or [] if h.get("content")
+        ],
+        tools_called=_tools_called(out.trace),
+        expected_tools=list(case.expected_tools or []) if hasattr(case, "expected_tools") else [],
+        trace=out.trace or {},
+        metadata={"case_id": case.id, "tags": list(case.tags or [])},
+    )
+    scores = []
+    for spec in config.evaluators:
+        r = evaluate_with(provider_name, spec.type, sample, spec.params)
+        # 四态 → Score：skipped/error 不冒充通过（passed=None），detail 如实记录
+        passed = True if r.status == "passed" else (False if r.status == "failed" else None)
+        detail = dict(r.details or {})
+        detail["status"] = r.status
+        if r.token_usage:
+            detail["token_usage"] = r.token_usage
+        if r.error:
+            detail["error"] = r.error[:300]
+        scores.append(
+            Score(
+                spec.type,
+                float(r.score) if r.score is not None else 0.0,
+                detail,
+                passed=passed,
+            )
+        )
+    return scores
+
+
+def _tools_called(trace: dict[str, Any]) -> list[str]:
+    return [
+        str((e.get("data") or {}).get("tool"))
+        for e in (trace or {}).get("events") or []
+        if e.get("type") == "tool_called"
+    ]
+
+
+def _run_case(db: Session, target, config: ExperimentConfig, case, provider_exec=None) -> CaseResult:
     """单个 case：repeat 重试至通过或用尽，取最后一次结果。"""
     last: CaseResult | None = None
     for _ in range(max(1, config.repeat)):
@@ -54,12 +127,7 @@ def _run_case(db: Session, target, evaluators, config: ExperimentConfig, case) -
             from app.evaluation.targets import TargetOutput
 
             out = TargetOutput(output=None, trace={}, latency_ms=0, error=f"{type(e).__name__}: {e}")
-        scores: list[Score] = []
-        for spec, ev in evaluators:
-            try:
-                scores.append(ev.score(case, out.output, trace=out.trace))
-            except Exception as e:  # noqa: BLE001 — 评估器抛错记为 0 分，不中断实验
-                scores.append(Score(spec.type, 0.0, {"error": str(e)}, passed=False))
+        scores = _score_case(config, case, out, provider_exec)
         passed = all(s.passed is not False for s in scores) and out.error is None
         last = CaseResult(
             case_id=case.id,
@@ -76,7 +144,7 @@ def _run_case(db: Session, target, evaluators, config: ExperimentConfig, case) -
     return last  # type: ignore[return-value]
 
 
-def _run_parallel(db: Session, dataset: Dataset, config: ExperimentConfig, evaluators) -> list[CaseResult]:
+def _run_parallel(db: Session, dataset: Dataset, config: ExperimentConfig, provider_exec) -> list[CaseResult]:
     """线程池并行。SQLAlchemy Session 非线程安全：每个 case 建独立 Session 与 Target。
 
     结果按 dataset.cases 原始顺序返回（futures 字典保序）。
@@ -93,7 +161,7 @@ def _run_parallel(db: Session, dataset: Dataset, config: ExperimentConfig, evalu
             if case_db is not None:
                 sessions.append(case_db)
             target = create_target(config.target_type, case_db, config.target_config)
-            futures[pool.submit(_run_case, case_db, target, evaluators, config, case)] = case.id
+            futures[pool.submit(_run_case, case_db, target, config, case, provider_exec)] = case.id
             order.append(case.id)
         results_by_id = {cid: fut.result() for fut, cid in futures.items()}
     for s in sessions:

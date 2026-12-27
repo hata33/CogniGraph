@@ -30,6 +30,8 @@ dependencies = [
 
 [project.optional-dependencies]
 worker = ["celery>=5.4", "redis>=5.0"]
+# 评估对照框架（可选）：不装时 provider 注册表不含 deepeval，基础服务零依赖
+deepeval = ["deepeval>=4.3.7,<5"]
 
 [dependency-groups]
 dev = [
