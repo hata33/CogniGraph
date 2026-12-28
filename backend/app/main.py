@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import agent, documents, evaluation, llm, ontology, rag, system
+from app.api.routes import agent, documents, evaluation, llm, ontology, rag, risk, system
 from app.core.config import get_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,6 +35,7 @@ def create_app() -> FastAPI:
     app.include_router(agent.router)
     app.include_router(rag.router)
     app.include_router(evaluation.router)
+    app.include_router(risk.router)
     return app
 
 
