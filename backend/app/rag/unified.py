@@ -213,10 +213,6 @@ def get_registry(db: Session | None = None) -> RetrieverRegistry:
     if db is not None:
         reg.register(NativeRetriever(db))
     reg.register(LightRAGRetriever(db))
-    # AnythingLLM（开源知识库引擎）：无配置时也注册，retrieve 时如实 unavailable
-    from app.rag.anythingllm import AnythingLLMRetriever
-
-    reg.register(AnythingLLMRetriever())
     return reg
 
 

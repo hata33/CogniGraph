@@ -246,7 +246,7 @@ class RagQATarget(Target):
     V0.9.1 修复的问题：此前前端选 DeepEval + target_type=rag 时，RagTarget 返回
     的 chunk_id 列表被 str() 后当"回答"喂给 faithfulness——把检索目标混进问答指标。
 
-    retriever 配置（V0.9.2）：检索后端可切换——native（默认）/ lightrag / anythingllm。
+    retriever 配置（V0.9.2）：检索后端可切换——native（默认）/ lightrag。
     lightrag 模式即"DeepEval 评估 LightRAG"的载体：aquery_data 取结构化 context，
     生成仍走统一 Gateway，答案交给 DeepEval faithfulness/answer_relevancy 评估。
 
@@ -283,12 +283,8 @@ class RagQATarget(Target):
         from app.rag.unified import LightRAGRetriever, RetrievalRequest, UnifiedHit
 
         provider_cls = LightRAGRetriever if retriever == "lightrag" else None
-        if retriever == "anythingllm":
-            from app.rag.anythingllm import AnythingLLMRetriever
-
-            provider_cls = AnythingLLMRetriever
         if provider_cls is None:
-            raise TargetError(f"unknown rag_qa retriever: {retriever}（可选 native/lightrag/anythingllm）")
+            raise TargetError(f"unknown rag_qa retriever: {retriever}（可选 native/lightrag）")
         req = RetrievalRequest(
             query=case_input,
             provider=retriever,
