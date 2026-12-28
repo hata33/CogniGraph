@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.agent.checkpoint import DBCheckpointStore
 from app.agent.guards import GuardChain, IdempotencyGuard, MaxIterationsGuard, TokenBudgetGuard
 from app.agent.runtime import AgentRuntime, RunConfig
+from app.agent.subtask_verifier import verify_subtask
 
 # 每个 subtask 的最大子迭代（防子 Agent 失控）
 SUB_MAX_ITERATIONS = 5
@@ -66,13 +67,23 @@ def make_subagent_tools(db: Session, gateway, registry, *, skills=None, memory=N
         task: str,
         subtools: list[str] | None = None,
         subtask_prompt: str | None = None,
+        acceptance_criteria: str | None = None,
     ) -> dict[str, Any]:
         """委派子任务给一个受限的子 Agent，等待其完成后返回结果。
 
         :param task: 子任务的完整描述（自包含，子 Agent 看不到主对话）
         :param subtools: 允许子 Agent 使用的工具名列表；不传则全部
         :param subtask_prompt: 子 Agent 的角色提示
+        :param acceptance_criteria: 可选验收标准，启用独立复核及最多一次无工具修订，仅通过后返回答案
         """
-        return _spawn(task, subtools, subtask_prompt)
+        if acceptance_criteria is None:
+            return _spawn(task, subtools, subtask_prompt)
+        if not isinstance(acceptance_criteria, str) or not acceptance_criteria.strip():
+            return {"status": "blocked", "answer": None, "error": "Expected non-empty acceptance criteria"}
+        worker_task = f"{task}\n\n验收标准：{acceptance_criteria}"
+        result = _spawn(worker_task, subtools, subtask_prompt)
+        if result.get("status") != "completed":
+            return {**result, "answer": None}
+        return verify_subtask(gateway, db, task, acceptance_criteria, result)
 
     return [tool(spawn_subtask, name="spawn_subtask", idempotent=False)]

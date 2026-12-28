@@ -51,6 +51,11 @@ export default function AppLayout() {
               label: <NavLink to="/llm">LLM Gateway</NavLink>,
             },
             {
+              key: '/supervisor',
+              icon: <ApartmentOutlined />,
+              label: <NavLink to="/supervisor">多 Agent 编排</NavLink>,
+            },
+            {
               key: '/debugger',
               icon: <BugOutlined />,
               label: <NavLink to="/debugger">Agent Debugger</NavLink>,

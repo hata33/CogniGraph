@@ -3,6 +3,7 @@ import zhCN from 'antd/locale/zh_CN'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 
 import AppLayout from './layouts/AppLayout'
+import SupervisorStudio from './pages/SupervisorStudio'
 import Dashboard from './pages/Dashboard'
 import AgentDebugger from './pages/AgentDebugger'
 import EvaluationLab from './pages/EvaluationLab'
@@ -21,6 +22,7 @@ export default function App() {
               <Route index element={<Dashboard />} />
               <Route path="knowledge" element={<KnowledgeHub />} />
               <Route path="llm" element={<ModelPlayground />} />
+              <Route path="supervisor" element={<SupervisorStudio />} />
               <Route path="debugger" element={<AgentDebugger />} />
               <Route path="eval" element={<EvaluationLab />} />
               <Route path="ontology" element={<OntologyStudio />} />

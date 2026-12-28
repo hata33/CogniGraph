@@ -13,11 +13,14 @@ from sqlalchemy.orm import Session
 from app.agent.checkpoint import AgentCheckpoint, AgentEvent, AgentRun
 from app.agent.factory import build_runtime, request_to_config
 from app.agent.runtime import RunConfig
+from app.agent.supervisor import Supervisor, SupervisorRequest
+from app.api.routes.supervisor_runs import router as supervisor_runs
 from app.core.db import SessionLocal, get_db
 from app.llm.gateway import LLMError
 from app.llm.router import NoModelAvailable
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
+router.include_router(supervisor_runs)
 
 
 class RunRequest(BaseModel):
@@ -45,6 +48,19 @@ class ResumeRequest(BaseModel):
     approved: bool
     by: str | None = None
     note: str | None = None
+
+
+@router.post("/supervisor")
+def supervise(req: SupervisorRequest):
+    """自动规划或执行指定的多 Agent 任务图，独立验收并汇总各成员的成果。"""
+    from app.api.routes.llm import get_gateway
+
+    try:
+        return Supervisor(get_gateway).run(req)
+    except NoModelAvailable as e:
+        raise HTTPException(503, str(e)) from e
+    except (LLMError, ValueError) as e:
+        raise HTTPException(502, str(e)) from e
 
 
 @router.post("/run")
