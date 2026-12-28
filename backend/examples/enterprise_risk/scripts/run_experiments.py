@@ -6,6 +6,8 @@
 实验 B：native 评估器 vs deepeval 官方指标 —— 相同数据、相同答案、相同检索上下文
          的评分对照（平均分、通过率、相关系数、LLM 指标在无密钥时记 skipped）。
 实验 C：Ontology + LightRAG + Agent 协同场景（业务问答闭环，需模型密钥与已建图谱）。
+实验 D：DeepEval 评估 LightRAG 问答质量 —— RagQATarget(retriever=lightrag) 检索→生成，
+        官方 faithfulness/answer_relevancy/contextual_recall 评分，与 native 检索后端同题对照。
 
 无模型密钥时的诚实语义：
 - 检索实验（A）完全可跑（HashingEmbedder + BM25 纯本地）；
@@ -312,6 +314,106 @@ def run_b(args) -> int:
     return _emit("experiment_b", payload, {k: v for k, v in summary.items()})
 
 
+
+def run_d(args) -> int:
+    """实验 D：DeepEval 评估 LightRAG 问答质量（V0.9.2）。
+
+    管线：RagQATarget(retriever=lightrag) → aquery_data 取 context → Gateway 生成
+    → DeepEval 官方指标（faithfulness / answer_relevancy / contextual_recall）评分。
+    与 native 检索后端（retriever=native）同题对照——同一生成模型、同一指标、
+    只切检索后端，归因清晰。
+
+    无密钥时如实 skipped：LightRAG 查询、生成、Judge 三者任一不可用都记录原因。
+    """
+    from app.core.db import SessionLocal
+    from app.evaluation.providers import deepeval_available
+    from app.evaluation.schemas import Case, Dataset, EvaluatorSpec, ExperimentConfig
+    from app.evaluation.service import run_and_save
+
+    llm_ok = _check_llm_available()
+    _db = SessionLocal()
+    try:
+        graph_ok = _graph_ready(_db, args.graph_index) if args.graph_index else False
+    finally:
+        _db.close()
+    de_ok = deepeval_available()
+    ready = llm_ok and graph_ok and de_ok
+
+    metrics = [
+        {"type": "faithfulness", "params": {}},
+        {"type": "answer_relevancy", "params": {}},
+        {"type": "contextual_recall", "params": {}},
+    ]
+    plans = [
+        {"label": "D1-native-rag-qa",
+         "config": {"retriever": "native", "mode": "hybrid", "top_k": 5, "index_name": args.native_index}},
+        {"label": "D2-lightrag-local",
+         "config": {"retriever": "lightrag", "mode": "local", "top_k": 5, "index_name": args.graph_index}},
+        {"label": "D3-lightrag-hybrid",
+         "config": {"retriever": "lightrag", "mode": "hybrid", "top_k": 5, "index_name": args.graph_index}},
+    ]
+
+    rows = _make_case_rows(_load_dataset_rows())
+    cases = [
+        Case(id=r["id"], input=r["input"], expected=r["expected"], tags=r["tags"], metadata=r["metadata"])
+        for r in rows
+    ]
+    dataset = Dataset(id="enterprise-risk-54-qa", name="enterprise-risk-54-qa", cases=cases)
+
+    if not ready:
+        reasons = []
+        if not llm_ok:
+            reasons.append("生成/裁判模型不可用（无密钥）")
+        if not graph_ok:
+            reasons.append(f"图谱索引 {args.graph_index!r} 未就绪（lightrag 查询需要已建索引）")
+        if not de_ok:
+            reasons.append("deepeval 未安装（uv sync --extra deepeval）")
+        payload = {
+            "experiment": "D: deepeval evaluates lightrag rag-qa",
+            "protocol": "v1",
+            "status": "skipped",
+            "skipped_reasons": reasons,
+            "plans": [p["label"] for p in plans],
+            "metrics": [m["type"] for m in metrics],
+            "skipped_note": "密钥与索引就绪后重跑：python -m examples.enterprise_risk.scripts.run_experiments --exp d",
+        }
+        return _emit("experiment_d", payload, {"status": "skipped", "reasons": reasons})
+
+    db = SessionLocal()
+    try:
+        results = {}
+        for plan in plans:
+            cfg = ExperimentConfig(
+                target_type="rag_qa",
+                target_config=plan["config"],
+                evaluators=[EvaluatorSpec(**m) for m in metrics],
+                provider="deepeval",
+                max_workers=1,
+            )
+            saved = run_and_save(db, dataset, cfg, label=plan["label"])
+            results[plan["label"]] = {
+                "valid_pass_rate": saved["valid_pass_rate"],
+                "eval_coverage": saved["eval_coverage"],
+                "status_counts": saved["status_counts"],
+                "per_evaluator": saved["per_evaluator"],
+                "p95_ms": saved["latency_p95_ms"],
+            }
+        payload = {
+            "experiment": "D: deepeval evaluates lightrag rag-qa",
+            "protocol": "v1",
+            "design_note": (
+                "同一数据集、同一生成模型、同一 DeepEval 指标，只切换检索后端"
+                "（native hybrid vs lightrag local/hybrid）——答案质量差异归因于检索层。"
+                "faithfulness 测答案对检索内容的忠实度，answer_relevancy 测切题度，"
+                "contextual_recall 测检索内容对标准答案的覆盖度。"
+            ),
+            "results": results,
+        }
+        return _emit("experiment_d", payload, results)
+    finally:
+        db.close()
+
+
 def run_c(args) -> int:
     """实验 C：Ontology + LightRAG + Agent 协同（需密钥 + 已建图谱）。"""
     llm_ok = _check_llm_available()
@@ -399,8 +501,8 @@ def _emit(name: str, payload: dict, results: dict) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="实验 A/B/C 运行器")
-    parser.add_argument("--exp", choices=["a", "b", "c"], required=True)
+    parser = argparse.ArgumentParser(description="实验 A/B/C/D 运行器")
+    parser.add_argument("--exp", choices=["a", "b", "c", "d"], required=True)
     parser.add_argument("--native-index", default="default")
     parser.add_argument("--graph-index", default="risk-graph", help="空字符串跳过 lightrag 方案")
     parser.add_argument("--detail", action="store_true", help="实验 B 输出逐 case 明细")
@@ -412,6 +514,8 @@ def main() -> int:
         return run_a(args)
     if args.exp == "b":
         return run_b(args)
+    if args.exp == "d":
+        return run_d(args)
     return run_c(args)
 
 

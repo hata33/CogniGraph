@@ -175,7 +175,7 @@ def test_unified_registry_unknown_provider(db: Session):
     from app.rag.unified import get_registry
 
     reg = get_registry(db)
-    assert reg.names() == ["lightrag", "native"]
+    assert reg.names() == ["anythingllm", "lightrag", "native"]
     with pytest.raises(LookupError, match="unknown retriever provider"):
         reg.get("bogus")
 

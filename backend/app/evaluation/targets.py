@@ -246,6 +246,10 @@ class RagQATarget(Target):
     V0.9.1 修复的问题：此前前端选 DeepEval + target_type=rag 时，RagTarget 返回
     的 chunk_id 列表被 str() 后当"回答"喂给 faithfulness——把检索目标混进问答指标。
 
+    retriever 配置（V0.9.2）：检索后端可切换——native（默认）/ lightrag / anythingllm。
+    lightrag 模式即"DeepEval 评估 LightRAG"的载体：aquery_data 取结构化 context，
+    生成仍走统一 Gateway，答案交给 DeepEval faithfulness/answer_relevancy 评估。
+
     output = 生成的答案文本；trace = hits（供 evidence/document_recall）+ answer 元数据。
     无模型密钥 → TargetError（生成不可降级，检索可用但答案无从谈起）。
     """
@@ -256,15 +260,16 @@ class RagQATarget(Target):
         self.db = db
         self.config = config or {}
 
-    def run(self, case_input: Any) -> TargetOutput:
-        from app.llm.router import NoModelAvailable
-        from app.rag.service import search as rag_search
+    def _retrieve(self, case_input: str) -> tuple[dict[str, Any], int]:
+        """按 retriever 配置取 context。返回 (rag_search 风格 dict, retrieval_latency_ms)。"""
+        retriever = self.config.get("retriever", "native")
+        if retriever == "native":
+            from app.rag.service import search as rag_search
 
-        t0 = perf_counter()
-        try:
+            t0 = perf_counter()
             r = rag_search(
                 self.db,
-                str(case_input),
+                case_input,
                 mode=self.config.get("mode", "hybrid"),
                 top_k=self.config.get("top_k", 5),
                 category=self.config.get("category"),
@@ -272,6 +277,41 @@ class RagQATarget(Target):
                 rerank=self.config.get("rerank", True),
                 with_context=True,
             )
+            return r, int((perf_counter() - t0) * 1000)
+
+        # 第三方引擎：统一检索协议（Provider Adapter，不侵入核心检索算法）
+        from app.rag.unified import LightRAGRetriever, RetrievalRequest, UnifiedHit
+
+        provider_cls = LightRAGRetriever if retriever == "lightrag" else None
+        if retriever == "anythingllm":
+            from app.rag.anythingllm import AnythingLLMRetriever
+
+            provider_cls = AnythingLLMRetriever
+        if provider_cls is None:
+            raise TargetError(f"unknown rag_qa retriever: {retriever}（可选 native/lightrag/anythingllm）")
+        req = RetrievalRequest(
+            query=case_input,
+            provider=retriever,
+            mode=self.config.get("mode", "hybrid"),
+            top_k=self.config.get("top_k", 5),
+            index_name=self.config.get("index_name", "default"),
+            only_context=True,
+        )
+        r = provider_cls(self.db if retriever == "lightrag" else None).retrieve(req)
+        hits = [asdict(h) if isinstance(h, UnifiedHit) else dict(h) for h in r.hits]
+        context = "\n\n".join(f"[{i + 1}] {h.content}" for i, h in enumerate(r.hits))
+        return {
+            "hits": hits,
+            "context": context,
+            "trace": {"provider": r.provider, "warnings": r.warnings},
+        }, r.latency_ms
+
+    def run(self, case_input: Any) -> TargetOutput:
+        from app.llm.router import NoModelAvailable
+
+        t0 = perf_counter()
+        try:
+            r, retrieval_ms = self._retrieve(str(case_input))
             retrieved = perf_counter()
             from app.api.routes.llm import get_gateway
 
@@ -292,7 +332,8 @@ class RagQATarget(Target):
                     "hits": r["hits"],
                     "trace": r["trace"],
                     "returned": len(r["hits"]),
-                    "retrieval_latency_ms": int((retrieved - t0) * 1000),
+                    "retriever": self.config.get("retriever", "native"),
+                    "retrieval_latency_ms": retrieval_ms,
                     "generation_latency_ms": int((finished - retrieved) * 1000),
                     "answer_model": getattr(answer, "model", None),
                 },
