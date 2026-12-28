@@ -109,9 +109,11 @@ def evaluate(node: dict, facts: dict, *, trace: list[str] | None = None) -> bool
         return any(evaluate(c, facts, trace=trace) for c in node["any"])
     if "not" in node:
         return not evaluate(node["not"], facts, trace=None)  # not 内部不记录 trace
+    if "relates_to" in node:
+        return _eval_relates_to(node["relates_to"], facts, trace)
 
     if "attr" not in node or "op" not in node:
-        raise RuleError("condition node must have attr+op or all/any/not")
+        raise RuleError("condition node must have attr+op or all/any/not/relates_to")
 
     exists, value = _resolve(node["attr"], facts)
     op = node["op"]
@@ -131,6 +133,40 @@ def evaluate(node: dict, facts: dict, *, trace: list[str] | None = None) -> bool
     if ok and trace is not None:
         trace.append(_desc(node))
     return ok
+
+
+def _eval_relates_to(spec: dict, facts: dict, trace: list[str] | None) -> bool:
+    """跨实例条件（V0.9.2）：对关系邻域里的每个关联实例求子条件。
+
+    facts 的 __out__ / __in__ 注入邻域（服务层构造，见 apply_rules_for_instance）：
+        {"__out__": {"guarantees": [对方实例 facts, ...]}}
+        {"__in__":  {"risk_exposure_to": [对方实例 facts, ...]}}
+
+    语义（与缺失≠触发一致）：
+    - 邻域无该 relation（或为空列表）→ 不命中（没有关系不是违规，缺数据不误伤）
+    - 任一关联实例满足 where → 命中（任一即可，刻画"存在这样的邻居"）
+    - 关联实例缺属性 → 该邻居不命中，不影响其他邻居
+    - spec 必须有 relation 和 as；as 作为子条件里的属性前缀（g.name 形式）
+    """
+    if not isinstance(spec, dict) or not spec.get("relation") or not spec.get("as"):
+        raise RuleError("relates_to requires 'relation' and 'as'")
+    direction = spec.get("direction", "out")
+    if direction not in ("out", "in"):
+        raise RuleError(f"relates_to direction must be out/in, got {direction!r}")
+    where = spec.get("where")
+    if not where:
+        raise RuleError("relates_to requires 'where' sub-condition")
+
+    prefix = spec["as"]
+    neighborhood = facts.get(f"__{direction}__") or {}
+    neighbors = neighborhood.get(spec["relation"]) or []
+    for neighbor in neighbors:
+        # 邻居属性以 as 为单层命名空间暴露：{"g": {邻居 facts}}——_resolve 的
+        # 路径分割会正确解析 g.name 为 prefix 键下的嵌套取值
+        scoped = {**facts, prefix: dict(neighbor or {})}
+        if evaluate(where, scoped, trace=trace):
+            return True
+    return False
 
 
 def _collect_missing(node: dict, facts: dict, out: set[str]) -> None:

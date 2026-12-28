@@ -75,6 +75,26 @@ def validate_condition_tree(node, path: str, issues: list[Issue]) -> bool:
         return all(validate_condition_tree(c, f"{path}.{key}[{i}]", issues) for i, c in enumerate(children))
     if "not" in node:
         return validate_condition_tree(node["not"], f"{path}.not", issues)
+    if "relates_to" in node:
+        spec = node["relates_to"]
+        if not isinstance(spec, dict):
+            issues.append(Issue("rule.relates_to_not_object", "relates_to 必须是对象", path))
+            return False
+        if not spec.get("relation") or not isinstance(spec.get("relation"), str):
+            issues.append(Issue("rule.relates_to_missing_relation", "relates_to 需要 relation（关系类型 slug）", path))
+            return False
+        if not spec.get("as") or not isinstance(spec.get("as"), str):
+            issues.append(Issue("rule.relates_to_missing_alias", "relates_to 需要 as（邻居属性前缀）", path))
+            return False
+        if spec.get("direction") not in (None, "out", "in"):
+            issues.append(Issue("rule.relates_to_bad_direction", "relates_to direction 只能是 out/in", path))
+            return False
+        where = spec.get("where")
+        if not where:
+            issues.append(Issue("rule.relates_to_missing_where", "relates_to 需要 where 子条件", path))
+            return False
+        else:
+            return validate_condition_tree(where, f"{path}.relates_to.where", issues)
     if "attr" in node and "op" in node:
         if node["op"] not in RULE_OPERATORS:
             issues.append(Issue("rule.bad_operator", f"不支持的算子 {node['op']!r}", path))
@@ -84,7 +104,11 @@ def validate_condition_tree(node, path: str, issues: list[Issue]) -> bool:
             return False
         return True
     issues.append(
-        Issue("rule.when_malformed", "条件节点需为 {attr, op, value} / {all|any: [...]} / {not: {...}}", path)
+        Issue(
+            "rule.when_malformed",
+            "条件节点需为 {attr, op, value} / {all|any: [...]} / {not: {...}} / {relates_to: {...}}",
+            path,
+        )
     )
     return False
 

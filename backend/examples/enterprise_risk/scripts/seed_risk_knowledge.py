@@ -244,14 +244,6 @@ def seed_risk_knowledge(db: Session) -> tuple[Ontology, int, dict[str, Any]]:
             "extraction_method": "manual",
         },
     )
-    ev_ledger = svc.create_evidence(
-        db,
-        {
-            "version_id": vid,
-            "source_text": "risk-seed: 09-group-guarantee-ledger.md 集团内担保明细 GR-001~GR-005",
-            "extraction_method": "manual",
-        },
-    )
 
     # ---- 规则（制度条款） ----
     for r in RULES:
@@ -292,17 +284,29 @@ def seed_risk_knowledge(db: Session) -> tuple[Ontology, int, dict[str, Any]]:
             # 台账中的晨曦控股是集团自身，不在被投企业清单内——关系照建不进企业实例，
             # 这里跳过并如实记录（缺主体不虚构）
             continue
+        # 每条关系挂自己的台账记录证据（编号+金额+方向），供传导说明精确引用
+        ev_gr = svc.create_evidence(
+            db,
+            {
+                "version_id": vid,
+                "source_text": (
+                    f"risk-seed: 09-group-guarantee-ledger.md {g['record']}："
+                    f"{g['source']} 为 {g['target']} 担保 {g['amount']:,} 万元（连带责任保证）"
+                ),
+                "extraction_method": "manual",
+            },
+        )
         # 正向边：台账原始方向（谁为谁担保）
         _ = svc.create_instance_relation(
             db,
             vid,
-            {"relation_id": rel.id, "source_id": src.id, "target_id": tgt.id, "evidence_id": ev_ledger.id},
+            {"relation_id": rel.id, "source_id": src.id, "target_id": tgt.id, "evidence_id": ev_gr.id},
         )
         # 反向边：违约风险敞口（被担保方违约 → 担保方代偿），供传导分析沿出边扩展
         _ = svc.create_instance_relation(
             db,
             vid,
-            {"relation_id": rel_exposure.id, "source_id": tgt.id, "target_id": src.id, "evidence_id": ev_ledger.id},
+            {"relation_id": rel_exposure.id, "source_id": tgt.id, "target_id": src.id, "evidence_id": ev_gr.id},
         )
         guarantee_relations.append(
             {"record": g["record"], "source": src.name, "target": tgt.name, "amount": g["amount"], "evidence": True}
