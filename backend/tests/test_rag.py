@@ -315,3 +315,69 @@ def test_hashing_short_query_vs_long_doc_is_positive_and_discriminative():
     rel = cosine(e.embed("资产负债率预警"), e.embed(doc))
     irr = cosine(e.embed("上下文预算分配"), e.embed(doc))
     assert rel > 0.2 and rel > 3 * irr
+
+
+# ---------- 检索调用次数（V0.8 修复：解释分数不得重复触发检索） ----------
+
+
+def _counting_retriever():
+    """构造 Retriever，并给 bm25/vector 的 search 包上计数器。"""
+    bm25, vec = BM25Index(), VectorIndex(HashingEmbedder(dim=128))
+    meta = {}
+    for i, (k, text) in enumerate(DOCS.items()):
+        bm25.add(k, text)
+        vec.add(k, text)
+        meta[k] = ChunkMeta(id=i + 1, document_id=1, filename=f"{k}.md", content=text)
+    counts = {"bm25": 0, "vector": 0}
+
+    def wrap(obj, which):
+        orig = obj.search
+
+        def counted(*a, **kw):
+            counts[which] += 1
+            return orig(*a, **kw)
+
+        obj.search = counted
+        return obj
+
+    r = Retriever(bm25=wrap(bm25, "bm25"), vector=wrap(vec, "vector"), meta=meta)
+    return r, counts
+
+
+@pytest.mark.parametrize(
+    "mode,bm25_n,vector_n",
+    [("bm25", 1, 0), ("vector", 0, 1), ("hybrid", 1, 1)],
+)
+def test_search_calls_each_channel_once(mode, bm25_n, vector_n):
+    r, counts = _counting_retriever()
+    hits, trace = r.search("资产负债率预警", RetrievalConfig(mode=mode), with_trace=True)
+    assert counts == {"bm25": bm25_n, "vector": vector_n}
+    # 命中仍带原始分数与来源
+    if hits:
+        assert hits[0].rank_scores
+        assert hits[0].sources
+
+
+def test_multi_query_rewrites_call_channels_once_per_query():
+    r, counts = _counting_retriever()
+    r.search("资产负债率", RetrievalConfig(mode="hybrid", query_rewriter=lambda q: [q, "负债率"]))
+    assert counts == {"bm25": 2, "vector": 2}  # 每路每 query 一次，不再为解释分数重复检索
+
+
+def test_unenabled_channel_never_called():
+    r, counts = _counting_retriever()
+    r.search("资产负债率", RetrievalConfig(mode="bm25"))
+    assert counts["vector"] == 0
+    r2, counts2 = _counting_retriever()
+    r2.search("资产负债率", RetrievalConfig(mode="vector"))
+    assert counts2["bm25"] == 0
+
+
+def test_search_results_unchanged_after_dedup():
+    """去重修复不得改变排序与分数语义：两次调用结果一致，且命中带原始分。"""
+    r, _ = _counting_retriever()
+    hits = r.search("资产负债率预警", RetrievalConfig(mode="hybrid", top_k=4))
+    r2, _ = _counting_retriever()
+    hits2 = r2.search("资产负债率预警", RetrievalConfig(mode="hybrid", top_k=4))
+    assert [h.chunk_id for h in hits2] == [h.chunk_id for h in hits]
+    assert all(h.rank_scores.get("bm25") is not None or h.rank_scores.get("vector") is not None for h in hits2)

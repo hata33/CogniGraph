@@ -1,0 +1,21 @@
+{
+  "experiment": "D: deepeval evaluates lightrag rag-qa",
+  "protocol": "v1",
+  "status": "skipped",
+  "skipped_reasons": [
+    "生成/裁判模型不可用（无密钥）",
+    "图谱索引 'risk-graph' 未就绪（lightrag 查询需要已建索引）",
+    "deepeval 未安装（uv sync --extra deepeval）"
+  ],
+  "plans": [
+    "D1-native-rag-qa",
+    "D2-lightrag-local",
+    "D3-lightrag-hybrid"
+  ],
+  "metrics": [
+    "faithfulness",
+    "answer_relevancy",
+    "contextual_recall"
+  ],
+  "skipped_note": "密钥与索引就绪后重跑：python -m examples.enterprise_risk.scripts.run_experiments --exp d"
+}

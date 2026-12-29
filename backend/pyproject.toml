@@ -19,15 +19,19 @@ dependencies = [
     "openpyxl>=3.1",
     # LightRAG (vendored) 核心依赖
     "networkx>=3.2",
-    "nano-vectordb>=1.2",
+    "nano-vectordb>=0.0.4.3",
     "json-repair>=0.59",
     "tiktoken>=0.8",
     "tenacity>=8.5",
     "aiofiles>=24.1",
+    "numpy>=1.26",
+    "python-dotenv>=1.0",
 ]
 
 [project.optional-dependencies]
 worker = ["celery>=5.4", "redis>=5.0"]
+# 评估对照框架（可选）：不装时 provider 注册表不含 deepeval，基础服务零依赖
+deepeval = ["deepeval>=4.3.7,<5"]
 
 [dependency-groups]
 dev = [

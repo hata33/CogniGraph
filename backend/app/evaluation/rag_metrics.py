@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from app.evaluation.schemas import Case, Score
@@ -397,6 +398,127 @@ class ToolCorrectnessEvaluator:
         return Score(self.type, round(score, 4), detail, passed=not missing)
 
 
+# ---------- Document / Evidence Recall（V0.9.1：证据级检索评估） ----------
+
+
+def _hit_sources(trace: dict[str, Any] | None) -> list[str]:
+    """trace 命中里的来源标识（native=filename；lightrag=file_path）。"""
+    out = []
+    for h in (trace or {}).get("hits") or []:
+        src = h.get("filename") or h.get("source") or h.get("file_path")
+        if src:
+            out.append(str(src))
+    return out
+
+
+@dataclass
+class DocumentRecallEvaluator:
+    """文档级召回：期望文档（稳定 slug/文件名）是否出现在检索来源里。
+
+    修复的缺陷（V0.9.1）：此前实验 A 用 expected_answer 字符串做 contains——
+    "错误企业的 65%" 也能命中。文档级判定按 expected_document_ids 比对来源。
+    passed 判定：全部期望文档命中=通过；部分命中按比例计分，判定为未通过。
+    """
+
+    type: str = "document_recall"
+
+    def score(self, case: Case, output: Any, *, trace: dict[str, Any] | None = None) -> Score:
+        expected_docs = (case.metadata or {}).get("expected_document_ids") or []
+        if not expected_docs:
+            return Score(self.type, 0.0, {"skipped": "no expected_document_ids in case metadata"}, passed=None)
+        sources = _hit_sources(trace)
+        if not sources and (trace or {}).get("hits") != []:
+            return Score(self.type, 0.0, {"skipped": "no hit sources in trace"}, passed=None)
+        # 来源匹配按文件名（native filename 即文档名；lightrag file_path 尾段比对）
+        src_names = {s.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] for s in sources}
+        hits = [d for d in expected_docs if d in src_names]
+        value = len(hits) / len(expected_docs)
+        detail = {"expected": expected_docs, "sources": sorted(src_names), "hit": hits}
+        return Score(self.type, round(value, 4), detail, passed=(value == 1.0))
+
+
+def _source(hit: dict) -> str:
+    return str(hit.get("source") or hit.get("filename") or hit.get("file_path") or "").replace("\\", "/").split("/")[-1]
+
+
+def _fact_matches(fact: dict, hit: dict) -> bool:
+    """一次只核对一条记录。表格顺序由标注中的关系和列位置约束。"""
+    if fact.get("source") and _source(hit) != fact["source"]:
+        return False
+    names = [fact["subject"], *fact.get("aliases", [])]
+    wanted = Decimal(str(fact["value"]))
+    unit = fact["unit"]
+    text = hit.get("content") or hit.get("text") or ""
+    for line in _SENT_SPLIT.split(text):
+        if fact.get("record"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) < 4 or cells[:3] != [fact["record"], fact["subject"], fact["object"]]:
+                continue
+            amount = cells[3].replace(",", "")
+            if unit == "万元" and re.fullmatch(r"\d+(?:\.\d+)?", amount) and Decimal(amount) == wanted:
+                return True
+            continue
+        for name in names:
+            pattern = (
+                re.escape(name) + r"(?:（[^）]*）)?[：:\s]*" + re.escape(fact["relation"])
+                + r"[为：:\s]*([+-]?\d+(?:\.\d+)?)\s*(%|％|万元|元)?"
+            )
+            for m in re.finditer(pattern, line, re.IGNORECASE):
+                value = Decimal(m[1])
+                observed = m[2] or ""
+                if unit == "%" and not observed and 0 <= value <= 1:
+                    value *= 100
+                    observed = "%"
+                if observed.replace("％", "%") == unit and value == wanted:
+                    return True
+    return False
+
+
+def _evidence_key(text: str) -> str:
+    # 保留负号和小数点，忽略排版与千分位分隔符。
+    return re.sub(r"[\s,，。；;：:（）()|]", "", text).casefold()
+
+
+@dataclass
+class EvidenceRecallEvaluator:
+    """结构化事实逐条匹配；其余标注按来源约束的原文片段匹配，不推断语义等价。"""
+
+    type: str = "evidence_recall"
+    min_ratio: float = 0.5
+
+    def score(self, case: Case, output: Any, *, trace: dict[str, Any] | None = None) -> Score:
+        meta = case.metadata or {}
+        facts = meta.get("evidence_facts") or []
+        evidence = meta.get("expected_evidence") or ""
+        if not evidence and not facts:
+            return Score(self.type, 0.0, {"skipped": "missing annotation"}, passed=None)
+        if trace is None or trace.get("hits") is None:
+            return Score(self.type, 0.0, {"skipped": "missing retrieval trace"}, passed=None)
+        hits = trace["hits"]
+        if facts:
+            matches = [any(_fact_matches(fact, hit) for hit in hits) for fact in facts]
+            # 关系链的每一条指定边都必须命中，不能靠单边过阈值。
+            expected = facts
+            passed = all(matches)
+        else:
+            expected = [p.strip() for p in re.split(r"…+|[。；;]", evidence) if _evidence_key(p)]
+            if not expected:
+                return Score(self.type, 0.0, {"skipped": "empty annotation"}, passed=None)
+            docs = meta.get("expected_document_ids") or []
+            texts = [
+                _evidence_key(h.get("content") or h.get("text") or "") for h in hits
+                if not docs or not _source(h) or _source(h) in docs
+            ]
+            matches = [any(_evidence_key(p) in t for t in texts) for p in expected]
+            passed = sum(matches) / len(matches) >= self.min_ratio
+        detail = {
+            "method": "facts" if facts else "excerpt",
+            "hit": [item for item, ok in zip(expected, matches, strict=True) if ok],
+            "miss": [item for item, ok in zip(expected, matches, strict=True) if not ok],
+        }
+        return Score(self.type, round(sum(matches) / len(matches), 4), detail, passed=passed)
+
+
 # ---------- 注册 ----------
 
 
@@ -410,6 +532,8 @@ def create_metric_evaluator(type_: str, params: dict[str, Any] | None = None):
         "contextual_precision": ContextualPrecisionEvaluator,
         "g_eval": GEvalEvaluator,
         "tool_correctness": ToolCorrectnessEvaluator,
+        "document_recall": DocumentRecallEvaluator,
+        "evidence_recall": EvidenceRecallEvaluator,
     }
     cls = factories.get(type_)
     return cls(**(params or {})) if cls else None
@@ -423,4 +547,6 @@ METRIC_CATALOG: list[dict[str, str]] = [
     {"type": "contextual_precision", "desc": "上下文精度：相关块是否排在前面（AP 变体，rank 加权）"},
     {"type": "g_eval", "desc": "G-Eval：CoT 两步评分（先生成评估步骤，再按步骤打分）"},
     {"type": "tool_correctness", "desc": "Agent 工具正确性：期望/多余/顺序三维度加权（确定性）"},
+    {"type": "document_recall", "desc": "文档级召回：期望文档（稳定 slug）是否在检索来源中（确定性）"},
+    {"type": "evidence_recall", "desc": "证据级召回：期望证据的数字+实体共现片段是否被召回（确定性）"},
 ]

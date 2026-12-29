@@ -1,0 +1,42 @@
+{
+  "experiment": "B: native vs deepeval scoring",
+  "design_note": "同一 (input, actual_output, expected_output, retrieval_context) 分别过 native 与 deepeval 官方指标。actual_output 取标准答案以隔离检索质量变量（只测裁判口径差异）。同名指标计算方法不同（native answer_relevancy 走 statement-verdict，官方走反向问题生成），分数差异预期存在，相关性只统计两侧都出分的成对样本。",
+  "llm_available": false,
+  "summary": {
+    "faithfulness": {
+      "n_paired": 0,
+      "n_native_skipped": 54,
+      "n_deepeval_skipped": 54,
+      "native_mean": null,
+      "deepeval_mean": null,
+      "agreement_025": null
+    },
+    "answer_relevancy": {
+      "n_paired": 0,
+      "n_native_skipped": 54,
+      "n_deepeval_skipped": 54,
+      "native_mean": null,
+      "deepeval_mean": null,
+      "agreement_025": null
+    },
+    "contextual_recall": {
+      "n_paired": 0,
+      "n_native_skipped": 54,
+      "n_deepeval_skipped": 54,
+      "native_mean": null,
+      "deepeval_mean": null,
+      "agreement_025": null
+    },
+    "tool_correctness": {
+      "n_paired": 54,
+      "n_native_skipped": 0,
+      "n_deepeval_skipped": 0,
+      "native_mean": 1.0,
+      "deepeval_mean": 1.0,
+      "agreement_025": 1.0,
+      "pearson_r": null
+    }
+  },
+  "detail_rows": null,
+  "skipped_note": "LLM 指标在无密钥环境记录 skipped，不填虚拟分数。"
+}

@@ -349,6 +349,140 @@ def test_checkpoint_state_is_serializable_roundtrip(registry):
     s = AgentState.from_json(loaded.to_json())
     assert s.messages == loaded.messages and s.usage.total_tokens == loaded.usage.total_tokens
     assert s.pending_approval == loaded.pending_approval
+    # V0.8 M1.2：批次与游标也在 checkpoint 里
+    assert s.tool_batch == loaded.tool_batch and s.tool_batch_cursor == loaded.tool_batch_cursor
+
+
+# ---------- V0.8 M1.2：多工具审批批次 ----------
+
+
+def test_batch_first_approval_pauses_cursor_then_rest_runs(registry):
+    """同轮 [需审批, echo]：恢复后剩余 echo 补跑；每个 tool_call_id 都有 tool 消息。"""
+    gw = FakeGateway(
+        [
+            {"tool_calls": [call("c1", "send_email", to="a", body="b"), call("c2", "echo", text="hi")]},
+            {"content": "done"},
+        ]
+    )
+    rt, sink, cp = make_rt(gw, registry)
+    r = rt.run("发邮件并回显")
+    assert r.status == STATUS_WAITING_HUMAN
+    assert r.state.tool_batch and len(r.state.tool_batch) == 2 and r.state.tool_batch_cursor == 0
+    assert r.state.usage.tool_calls == 0  # echo 也还没执行
+
+    r2 = rt.resume(r.state.run_id, approved=True)
+    assert r2.status == STATUS_COMPLETED and r2.final_content == "done"
+    assert r2.state.usage.tool_calls == 2  # send_email + echo
+    # 第二轮模型输入：assistant(2 tool_calls) + 2 条 tool 消息
+    msgs = gw.calls[1]
+    assistant = next(m for m in msgs if m.get("role") == "assistant" and m.get("tool_calls"))
+    assert len(assistant["tool_calls"]) == 2
+    tool_msgs = [m for m in msgs if m["role"] == "tool"]
+    assert {m["tool_call_id"] for m in tool_msgs} == {"c1", "c2"}
+
+
+def test_batch_restart_recovery_from_serialized_checkpoint(registry):
+    """进程重启模拟：状态经 JSON 序列化往返后，新 Runtime 实例仍能恢复并续跑批次。"""
+    gw = FakeGateway([{"tool_calls": [call("c1", "send_email", to="a", body="b"), call("c2", "echo", text="x")]}])
+    rt, sink, cp = make_rt(gw, registry)
+    r = rt.run("重启测试")
+    assert r.status == STATUS_WAITING_HUMAN
+
+    # 序列化 → 反序列化（模拟崩溃后从存储加载）
+    blob = r.state.to_json()
+    recovered = AgentState.from_json(blob)
+
+    class _JsonStore:
+        def __init__(self, state):
+            self._state = state
+
+        def load(self, run_id, iteration=None):
+            return self._state
+
+        def save(self, state, reason):
+            self._state = state
+
+    gw2 = FakeGateway([{"content": "recovered"}])
+    rt2 = AgentRuntime(gw2, registry, checkpoint=_JsonStore(recovered))
+    r2 = rt2.resume(r.state.run_id, approved=True)
+    assert r2.status == STATUS_COMPLETED and r2.final_content == "recovered"
+    assert r2.state.usage.tool_calls == 2
+    # 批次处理完被清空
+    assert r2.state.tool_batch is None and r2.state.tool_batch_cursor == 0
+
+
+def test_batch_reject_first_then_rest_still_runs(registry):
+    gw = FakeGateway(
+        [
+            {"tool_calls": [call("c1", "send_email", to="a", body="b"), call("c2", "echo", text="y")]},
+            {"content": "ok"},
+        ]
+    )
+    rt, sink, cp = make_rt(gw, registry)
+    r = rt.run("x")
+    r2 = rt.resume(r.state.run_id, approved=False, note="no")
+    assert r2.status == STATUS_COMPLETED
+    # 拒绝的是 error，echo 正常执行
+    msgs = gw.calls[1]
+    tool_contents = {m["tool_call_id"]: json.loads(m["content"]) for m in msgs if m["role"] == "tool"}
+    assert "rejected by human: no" in tool_contents["c1"]["error"]
+    assert tool_contents["c2"]["result"] == {"text": "y"}
+
+
+def test_batch_two_approvals_in_sequence(registry):
+    """同轮两个审批工具：依次暂停-恢复，全部执行且每个 tool_call_id 都有 tool 消息。"""
+    gw = FakeGateway(
+        [
+            {"tool_calls": [call("c1", "send_email", to="a", body="b"), call("c2", "send_email", to="b", body="c")]},
+            {"content": "两封都发了"},
+        ]
+    )
+    rt, sink, cp = make_rt(gw, registry)
+    r = rt.run("两封邮件")
+    assert r.status == STATUS_WAITING_HUMAN and r.state.pending_approval["tool_call"]["id"] == "c1"
+
+    r2 = rt.resume(r.state.run_id, approved=True)
+    assert r2.status == STATUS_WAITING_HUMAN  # 又暂停在第二封上
+    assert r2.state.pending_approval["tool_call"]["id"] == "c2"
+    assert r2.state.usage.tool_calls == 1
+
+    r3 = rt.resume(r.state.run_id, approved=True)
+    assert r3.status == STATUS_COMPLETED and r3.final_content == "两封都发了"
+    assert r3.state.usage.tool_calls == 2
+    msgs = gw.calls[1]
+    tool_msgs = [m for m in msgs if m["role"] == "tool"]
+    assert {m["tool_call_id"] for m in tool_msgs} == {"c1", "c2"}
+
+
+def test_batch_approved_side_effect_executed_once(registry):
+    """已审批的副作用工具：模型同 run 内重复请求同一调用 → 幂等缓存直接返回，不再执行。"""
+    counter = {"n": 0}
+
+    @tool(name="pay_once", description="付款", requires_approval=True, idempotent=False)
+    def pay_once(amount: int) -> dict:
+        counter["n"] += 1
+        return {"paid": amount}
+
+    reg = ToolRegistry()
+    reg.register(pay_once)
+    gw = FakeGateway(
+        [
+            {"tool_calls": [call("c1", "pay_once", amount=9)]},
+            {"tool_calls": [call("c2", "pay_once", amount=9)]},  # 模型重复发起同一动作
+            {"content": "done"},
+        ]
+    )
+    rt = AgentRuntime(
+        gw, reg, guards=GuardChain(IdempotencyGuard()), sink=InMemorySink(), checkpoint=InMemoryCheckpointStore()
+    )
+    sink = rt._sink
+    r = rt.run("付款")
+    assert r.status == STATUS_WAITING_HUMAN
+    r2 = rt.resume(r.state.run_id, approved=True)
+    assert r2.status == STATUS_COMPLETED
+    assert counter["n"] == 1  # 第二次同参调用命中幂等缓存，未真正执行
+    returned = [e for e in sink.events if e.type == TOOL_RETURNED]
+    assert [t.data.get("cached") for t in returned] == [False, True]
 
 
 # ---------- 异常 ----------

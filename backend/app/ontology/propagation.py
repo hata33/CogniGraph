@@ -40,7 +40,8 @@ class PropagationNode:
     via_kind: str | None = None
     confidence_edge: float | None = None  # 该段传导假设的置信度
     rule_hits: list[dict[str, Any]] = field(default_factory=list)  # 命中的规则（规则引擎结果）
-    evidence: dict[str, Any] | None = None
+    evidence: dict[str, Any] | None = None  # 实例自身证据（如财报出处）
+    via_evidence: dict[str, Any] | None = None  # 经由边的证据（如担保台账 GR 记录）
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -53,6 +54,7 @@ class PropagationNode:
             "confidence_edge": self.confidence_edge,
             "rule_hits": self.rule_hits,
             "evidence": self.evidence,
+            "via_evidence": self.via_evidence,
         }
 
 
@@ -130,7 +132,12 @@ def propagate(
         ]
 
     def make_node(
-        inst: OntologyInstance, depth: int, via_relation: str | None, via_kind: str | None, conf: float | None
+        inst: OntologyInstance,
+        depth: int,
+        via_relation: str | None,
+        via_kind: str | None,
+        conf: float | None,
+        via_evidence: dict[str, Any] | None = None,
     ) -> PropagationNode:
         ev = None
         if inst.evidence_id and inst.evidence:
@@ -145,6 +152,7 @@ def propagate(
             confidence_edge=conf,
             rule_hits=evaluate(inst) if rule_top_levels else [],
             evidence=ev,
+            via_evidence=via_evidence,
         )
 
     root = make_node(root_inst, 0, None, None, None)
@@ -180,7 +188,10 @@ def propagate(
             rel = db.get(Relation, ir.relation_id)
             edge_conf = ir.confidence if ir.confidence is not None else (rel.confidence if rel else None)
             new_conf = (conf_so_far * edge_conf) if (conf_so_far is not None and edge_conf is not None) else edge_conf
-            node = make_node(tgt, len(chain), rel.slug if rel else None, kind, edge_conf)
+            edge_ev = svc._evidence(ir.evidence) if ir.evidence else None
+            node = make_node(
+                tgt, len(chain), rel.slug if rel else None, kind, edge_conf, via_evidence=edge_ev
+            )
             node_chain = chain + [node]
             expanded += 1
             levels = sorted({h["level"] for n in node_chain for h in n.rule_hits})

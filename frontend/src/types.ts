@@ -181,7 +181,17 @@ export interface EvalScore {
   passed: boolean | null
 }
 
+export type EvaluationStatus = 'passed' | 'failed' | 'partial' | 'skipped' | 'error'
+
+export interface EvaluationRates {
+  protocol?: string
+  valid_pass_rate?: number | null
+  eval_coverage?: number
+  status_counts?: Record<EvaluationStatus, number>
+}
+
 export interface CaseResult {
+  status?: EvaluationStatus
   case_id: string
   output: unknown
   scores: EvalScore[]
@@ -194,7 +204,7 @@ export interface CaseResult {
   human_note?: string
 }
 
-export interface EvalExperimentSummary {
+export interface EvalExperimentSummary extends EvaluationRates {
   experiment_id: string
   dataset_id: string
   label: string
@@ -207,7 +217,7 @@ export interface EvalExperimentSummary {
 
 export interface EvalExperimentDetail extends EvalExperimentSummary {
   config: Record<string, unknown>
-  result: {
+  result: EvaluationRates & {
     n_cases: number
     n_passed: number
     pass_rate: number
@@ -223,21 +233,22 @@ export interface EvalExperimentDetail extends EvalExperimentSummary {
   }
 }
 
-export interface CompareRow {
+export interface CompareRow extends EvaluationRates {
+  dataset_id: string
   label: string
   experiment_id: string
   pass_rate: number
   mean_score: number
   p95_ms: number
   top_attribution: string
-  pass_rate_gap: number
-  mean_score_gap: number
+  pass_rate_gap: number | null
+  mean_score_gap: number | null
 }
 
 export interface CompareResult {
   rows: CompareRow[]
-  best: string
-  per_evaluator: Record<string, Record<string, number>>
+  best: string | null
+  per_evaluator: Record<string, Record<string, number | null>>
   n_experiments: number
 }
 
@@ -402,4 +413,59 @@ export interface ExtractReport {
   skipped: { kind: string; name: string; reason: string }[]
   evidence_count: number
   model: string
+}
+
+// ---- V0.8 统一检索 / 图谱索引 / 评估 Provider ----
+
+export interface UnifiedHit {
+  content: string
+  source: string | null
+  score: number | null
+  chunk_id: number | null
+  document_id: number | null
+  rank_scores: Record<string, number>
+  reference_id: string | null
+}
+
+export interface UnifiedSearchResult {
+  query: string
+  provider: string
+  mode: string
+  hits: UnifiedHit[]
+  context: string | null
+  answer: string | null
+  sources: string[]
+  entities: { entity_name: string; entity_type: string; description: string; file_path: string }[] | null
+  relations: { src_id: string; tgt_id: string; description: string; keywords: string }[] | null
+  latency_ms: number
+  trace: Record<string, unknown>
+  warnings: string[]
+}
+
+export interface UnifiedCompareResult {
+  query: string
+  results: Record<string, UnifiedSearchResult>
+  native_overlap: Record<string, number>
+}
+
+export interface GraphIndexInfo {
+  name: string
+  status: 'pending' | 'building' | 'ready' | 'failed'
+  generation: number
+  embedder: string | null
+  embedding_dim: number | null
+  doc_count: number
+  documents: Record<string, number> | null
+  error: string | null
+  build_ms: number | null
+  build_started_at: string | null
+  build_finished_at: string | null
+}
+
+export interface EvalProviderInfo {
+  provider: string
+  description: string
+  engine: string
+  deepeval_version?: string
+  judge_model?: string
 }

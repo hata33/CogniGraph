@@ -33,11 +33,12 @@ class EvaluatorIn(BaseModel):
 class ExperimentIn(BaseModel):
     dataset_id: str
     label: str = ""
-    target_type: str = Field("rag", pattern="^(rag|agent|function)$")
+    target_type: str = Field("rag", pattern="^(rag|rag_qa|agent|function|lightrag|unified)$")
     target_config: dict = Field(default_factory=dict)
     evaluators: list[EvaluatorIn] = Field(min_length=1)
     repeat: int = Field(1, ge=1, le=5)
     run_async: bool = False  # 需 Celery worker 运行中；否则同步
+    provider: str = Field("native", pattern="^(native|deepeval)$")  # 评估引擎（实验 B 对照用）
 
 
 class CompareIn(BaseModel):
@@ -66,6 +67,14 @@ class SynthesizeIn(BaseModel):
 def evaluators():
     """评估器目录：前端 Lab 页的下拉数据源。"""
     return {"evaluators": available_evaluators()}
+
+
+@router.get("/providers")
+def providers():
+    """评估框架目录：native（自研）/ deepeval（官方，装了可选依赖才出现）。"""
+    from app.evaluation.providers import list_providers
+
+    return {"providers": list_providers()}
 
 
 @router.post("/datasets", status_code=201)
@@ -137,6 +146,7 @@ def run_experiment(body: ExperimentIn, db: Session = Depends(get_db)):
                     target_config=body.target_config,
                     evaluators=[EvaluatorSpec(**e.model_dump()) for e in body.evaluators],
                     repeat=body.repeat,
+                    provider=body.provider,
                 ).to_dict(),
                 body.label,
             )
@@ -148,6 +158,7 @@ def run_experiment(body: ExperimentIn, db: Session = Depends(get_db)):
         target_config=body.target_config,
         evaluators=[EvaluatorSpec(**e.model_dump()) for e in body.evaluators],
         repeat=body.repeat,
+        provider=body.provider,
     )
     try:
         return svc.run_and_save(db, body.dataset_id, cfg, label=body.label)

@@ -1,4 +1,4 @@
-import { ApartmentOutlined, AppstoreOutlined, BarChartOutlined, BugOutlined, CloudUploadOutlined, ExperimentOutlined, SearchOutlined } from '@ant-design/icons'
+import { ApartmentOutlined, AppstoreOutlined, BarChartOutlined, BugOutlined, CloudUploadOutlined, ExperimentOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons'
 import { Alert, Layout, Menu, Typography, theme } from 'antd'
 import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
@@ -51,6 +51,11 @@ export default function AppLayout() {
               label: <NavLink to="/llm">LLM Gateway</NavLink>,
             },
             {
+              key: '/supervisor',
+              icon: <ApartmentOutlined />,
+              label: <NavLink to="/supervisor">多 Agent 编排</NavLink>,
+            },
+            {
               key: '/debugger',
               icon: <BugOutlined />,
               label: <NavLink to="/debugger">Agent Debugger</NavLink>,
@@ -64,6 +69,11 @@ export default function AppLayout() {
               key: '/eval',
               icon: <BarChartOutlined />,
               label: <NavLink to="/eval">Evaluation Lab</NavLink>,
+            },
+            {
+              key: '/risk',
+              icon: <SafetyCertificateOutlined />,
+              label: <NavLink to="/risk">风险评审</NavLink>,
             },
             {
               key: '/rag',

@@ -13,7 +13,9 @@ vendor 位置：backend/vendor/lightrag（HKUDS/LightRAG @ 1.5.9，未改动）�
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -36,6 +38,69 @@ from app.rag.vector import default_embedder  # noqa: E402
 
 _instances: dict[str, LightRAG] = {}
 _lock = threading.Lock()
+
+_INDEX_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+class _LoopRunner:
+    """专用事件循环线程：LightRAG 的全异步管道在同步调用方（Agent 工具、评估
+    Target、统一检索协议）下复用同一个循环——_cognigraph_ready_loop 按 loop 缓存，
+    循环换了就要重复 initialize_storages，必须收敛到单循环。
+    """
+
+    def __init__(self) -> None:
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    def _ensure(self) -> None:
+        with self._lock:
+            if self._loop is not None and self._thread is not None and self._thread.is_alive():
+                return
+            self._loop = asyncio.new_event_loop()
+            self._thread = threading.Thread(target=self._loop.run_forever, daemon=True, name="lightrag-runner")
+            self._thread.start()
+
+    def submit(self, coro) -> concurrent.futures.Future:
+        self._ensure()
+        return asyncio.run_coroutine_threadsafe(coro, self._loop)
+
+    def run(self, coro, timeout: float | None = None):
+        """同步调用方：阻塞等待 runner 循环执行完毕。"""
+        return self.submit(coro).result(timeout)
+
+    async def run_async(self, coro):
+        """async 调用方：把执行交给 runner 循环，不占用 FastAPI 事件循环。"""
+        return await asyncio.wrap_future(self.submit(coro))
+
+    def shutdown(self, timeout: float = 10.0) -> None:
+        with self._lock:
+            loop, thread = self._loop, self._thread
+            self._loop, self._thread = None, None
+        if loop is not None:
+            loop.call_soon_threadsafe(loop.stop)
+        if thread is not None:
+            thread.join(timeout=timeout)
+
+
+_runner = _LoopRunner()
+
+
+def run_sync(coro, timeout: float | None = None):
+    """同步入口（Agent 工具 / Evaluation Target / 统一检索协议）。"""
+    return _runner.run(coro, timeout=timeout)
+
+
+async def run_on_worker(coro):
+    """异步入口（FastAPI 路由）：统一在 runner 循环上执行 LightRAG。"""
+    return await _runner.run_async(coro)
+
+
+def _check_index_name(index_name: str) -> str:
+    """index_name 直接拼进文件系统路径，必须白名单校验（防 ../ 路径越界）。"""
+    if not _INDEX_NAME.match(index_name):
+        raise ValueError(f"invalid index_name: {index_name!r} (allowed: [a-zA-Z0-9_-], 1-64 chars)")
+    return index_name
 
 
 def _make_llm_func(gateway: LLMGateway):
@@ -76,7 +141,12 @@ def _make_embedding_func():
 
 
 def get_lightrag(index_name: str = "default") -> LightRAG:
-    """按索引名取（懒建）LightRAG 实例。存储全部走内置实现，无外部依赖。"""
+    """按索引名取（懒建）LightRAG 实例。存储全部走内置实现，无外部依赖。
+
+    注意：JsonKV/NanoVectorDB/NetworkX 均为本地文件存储——多进程部署时各进程
+    持有独立实例与缓存，写不一致；需多实例时换 PostgreSQL 存储后端（后续工作）。
+    """
+    _check_index_name(index_name)
     with _lock:
         rag = _instances.get(index_name)
         if rag is None:
@@ -94,6 +164,44 @@ def get_lightrag(index_name: str = "default") -> LightRAG:
         return rag
 
 
+def drop_instance(index_name: str) -> None:
+    """丢弃缓存实例（构建失败后重试用：新实例以当前 Gateway 重建）。
+
+    必须先 finalize_storages 再摘除：LightRAG 1.5.9 的存储命名空间是进程级注册表，
+    只摘缓存不释放会把命名空间留在 LIVE 状态，之后任何新 working_dir 的实例
+    初始化都会 SharedNamespaceBackingConflictError。
+    """
+    _check_index_name(index_name)
+    with _lock:
+        rag = _instances.pop(index_name, None)
+    if rag is None:
+        return
+    try:
+        run_sync(rag.finalize_storages(), timeout=60)
+    except Exception:  # noqa: BLE001 — 释放尽力而为，实例已从缓存移除
+        pass
+
+
+async def aclose() -> None:
+    """释放全部实例的存储资源。在 runner 循环上执行（存储句柄归它所有）。"""
+    for name, rag in list(_instances.items()):
+        try:
+            await rag.finalize_storages()
+        except Exception:  # noqa: BLE001 — 关闭阶段尽力而为，不中断其余实例
+            pass
+        _instances.pop(name, None)
+
+
+def close_sync() -> None:
+    """进程退出入口（FastAPI shutdown）：释放存储后停掉 runner 循环。幂等。"""
+    try:
+        _runner.run(aclose(), timeout=30)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        _runner.shutdown()
+
+
 async def _ensure_ready(rag: LightRAG) -> None:
     """LightRAG 1.5.x 需要先 initialize_storages()。同一事件循环只初始化一次。"""
     if getattr(rag, "_cognigraph_ready_loop", None) is asyncio.get_running_loop():
@@ -103,13 +211,23 @@ async def _ensure_ready(rag: LightRAG) -> None:
 
 
 async def ingest(rag: LightRAG, text: str, *, doc_id: str | None = None) -> dict[str, Any]:
-    """写入并构建图谱索引（切片 → 实体/关系抽取 → 三路索引）。"""
+    """写入并构建图谱索引（切片 → 实体/关系抽取 → 三路索引）。
+
+    诚实性：LightRAG 管道内部捕获 LLM 失败（只记日志），ainsert 不向调用方抛错；
+    因此写入后必须回查 doc_status——status=failed 时抛 RuntimeError，
+    让 graph_index 与 API 层能如实报告构建失败。
+    """
     kwargs: dict[str, Any] = {}
     if doc_id:
         kwargs["ids"] = [doc_id]
         kwargs["file_paths"] = [doc_id]
     await _ensure_ready(rag)
     await rag.ainsert(text, **kwargs)
+    if doc_id:
+        row = await rag.doc_status.get_by_id(doc_id)
+        status = (row or {}).get("status") if isinstance(row, dict) else getattr(row, "status", None)
+        if str(getattr(status, "value", status)) == "failed":
+            raise RuntimeError(f"lightrag pipeline failed for doc {doc_id}")
     return {"inserted": True, "doc_id": doc_id}
 
 
@@ -132,3 +250,29 @@ async def query(
         return {"query": q, "mode": mode, "context": str(result)}
     content = result if isinstance(result, str) else getattr(result, "content", str(result))
     return {"query": q, "mode": mode, "answer": content}
+
+
+async def query_data(rag: LightRAG, q: str, *, mode: str = "hybrid", top_k: int = 6) -> dict[str, Any]:
+    """结构化检索（aquery_data）：chunks / entities / relationships / references，不调生成 LLM。
+
+    1.5.9 返回信封结构 {"status", "message", "data": {...}, "metadata"}——这里解包 data
+    并保留 metadata（keywords / processing_info，评估与诊断用）。失败原样向上抛
+    （由调用方决定记 warning 还是断言）。
+    """
+    await _ensure_ready(rag)
+    param = QueryParam(mode=mode, top_k=top_k)
+    out = await rag.aquery_data(q, param=param)
+    if isinstance(out, dict) and isinstance(out.get("data"), dict):
+        payload: dict[str, Any] = dict(out["data"])
+        payload["metadata"] = out.get("metadata") or {}
+        payload["status"] = out.get("status")
+        return payload
+    return out if isinstance(out, dict) else {"chunks": [], "entities": [], "relationships": [], "references": []}
+
+
+async def query_answer(rag: LightRAG, q: str, *, mode: str = "hybrid", top_k: int = 6) -> str:
+    """完整问答（aquery）：LightRAG 管道内检索 + Gateway 生成。"""
+    await _ensure_ready(rag)
+    param = QueryParam(mode=mode, top_k=top_k)
+    result = await rag.aquery(q, param=param)
+    return result if isinstance(result, str) else getattr(result, "content", str(result))

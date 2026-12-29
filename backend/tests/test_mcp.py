@@ -1,6 +1,7 @@
 """MCP Server：JSON-RPC 2.0 工具暴露 + stdio 子进程端到端。"""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -113,12 +114,17 @@ def test_stdio_subprocess_end_to_end(db):
         )
         + "\n"
     )
-    env = {"CG_DATABASE_URL": "sqlite:///:memory:", "PATH": "/usr/bin:/bin", "HOME": "/root"}
+    # 环境继承本机（Windows 需要 SystemRoot/PATH 等，剥离会导致 Python 子进程初始化失败），
+    # 只覆盖本项目相关变量；两端显式 UTF-8，避免 GBK locale 下解码错乱。
+    env = os.environ.copy()
+    env["CG_DATABASE_URL"] = "sqlite:///:memory:"
+    env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.run(
         [sys.executable, "-m", "app.mcp_server"],
         input=script,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
         cwd=str(Path(__file__).resolve().parents[1]),
         env=env,

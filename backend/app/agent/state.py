@@ -47,6 +47,10 @@ class AgentState:
     final_content: str | None = None
     error: str | None = None
     pending_approval: dict[str, Any] | None = None  # {"tool_call": {...}, "requested_at": ...}
+    # V0.8 HITL 工具批次：同一轮 assistant.tool_calls 的全部调用与批内游标。
+    # 审批暂停时持久化整批，恢复后从 cursor 续跑剩余工具——保证每个 tool_call_id 都有 tool 结果。
+    tool_batch: list[dict[str, Any]] | None = None
+    tool_batch_cursor: int = 0  # 下一个待处理的 tool_call 下标
     usage: Usage = field(default_factory=Usage)
     # 幂等缓存：IdempotencyGuard 用。key = canonical(tool, args)
     executed: dict[str, Any] = field(default_factory=dict)

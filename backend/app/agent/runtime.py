@@ -72,9 +72,9 @@ DEFAULT_SYSTEM_PROMPT = (
 class RunConfig:
     max_iterations: int = 10
     token_budget: int = 50_000
-    tool_allowlist: set[str] | None = None  # None = 全部
+    tool_allowlist: set[str] | None = None  # None = 全部；空集 = 全部禁用（V0.8 起二者语义不同）
     idempotency: bool = True
-    task: str = "agent"  # Gateway 路由任务名
+    task: str = "agent"  # Gateway 路由任务名（注意：不是用户 prompt）
     temperature: float = 0.2
     # Context Engine
     context_budget: int = 12_000  # 每次模型调用的上下文 token 预算（与累计 token_budget 是两回事）
@@ -84,6 +84,73 @@ class RunConfig:
     skill: str | None = None  # 激活的 Skill（工具白名单 + 方法论提示）
     tool_auto: bool = False  # Context Engine Tool Retrieval：按任务相关性自动选工具
     max_tools: int = 8  # auto 模式下保留的工具数上限
+    ontology_version_id: int | None = None  # 本体工具绑定的版本；resume 时据此重建 registry
+
+    # ---- 持久化（V0.8：全字段快照，resume 完整还原的保证） ----
+
+    _PERSIST_FIELDS = (
+        "max_iterations",
+        "token_budget",
+        "tool_allowlist",
+        "tool_tags",
+        "tool_auto",
+        "max_tools",
+        "idempotency",
+        "task",
+        "temperature",
+        "context_budget",
+        "keep_recent",
+        "plan_first",
+        "skill",
+        "ontology_version_id",
+    )
+
+    def to_persist(self) -> dict[str, Any]:
+        """RunConfig → AgentRun.config JSON。set 转 sorted list（JSON 不支持 set）。"""
+        d = {f: getattr(self, f) for f in self._PERSIST_FIELDS}
+        d["tool_allowlist"] = sorted(self.tool_allowlist) if self.tool_allowlist is not None else None
+        d["tool_tags"] = sorted(self.tool_tags) if self.tool_tags is not None else None
+        return d
+
+    @classmethod
+    def from_persist(cls, data: dict[str, Any] | None) -> RunConfig:
+        """AgentRun.config JSON → RunConfig。旧记录缺字段时回退默认值。"""
+        if not data:
+            return cls()
+        kwargs: dict[str, Any] = {}
+        int_fields = {
+            "max_iterations",
+            "token_budget",
+            "context_budget",
+            "keep_recent",
+            "max_tools",
+            "ontology_version_id",
+        }
+        bool_fields = {"idempotency", "tool_auto", "plan_first"}
+        set_fields = {"tool_allowlist", "tool_tags"}
+        for f in cls._PERSIST_FIELDS:
+            v = data.get(f)
+            if v is None:
+                continue
+            if f in set_fields:
+                kwargs[f] = set(v)
+            elif f in int_fields:
+                kwargs[f] = int(v)
+            elif f in bool_fields:
+                kwargs[f] = bool(v)
+            else:  # task / temperature / skill
+                kwargs[f] = v
+        return cls(**kwargs)
+
+    def normalized(self) -> RunConfig:
+        """请求层入口统一清洗：set 类型收敛 + 数值边界钳制（原地修改后返回）。"""
+        self.tool_allowlist = set(self.tool_allowlist) if self.tool_allowlist is not None else None
+        self.tool_tags = set(self.tool_tags) if self.tool_tags is not None else None
+        self.max_iterations = max(1, int(self.max_iterations))
+        self.token_budget = max(1, int(self.token_budget))
+        self.context_budget = max(1, int(self.context_budget))
+        self.keep_recent = max(0, int(self.keep_recent))
+        return self
 
 
 @dataclass
@@ -146,7 +213,7 @@ class AgentRuntime:
     ) -> RunResult:
         from app.agent.events import new_run_id
 
-        cfg = config or RunConfig()
+        cfg = (config or RunConfig()).normalized()
         state = new_state(run_id or new_run_id(), self.system_prompt, task)
         state.scratchpad["task"] = task
         sink = self._make_sink(db, state.run_id)
@@ -219,7 +286,14 @@ class AgentRuntime:
         by: str | None = None,
         db: Session | None = None,
         note: str | None = None,
+        config: RunConfig | None = None,
     ) -> RunResult:
+        """审批恢复：解决 pending 工具后，继续处理同批剩余工具，再回主循环。
+
+        config 显式传入时优先（API 层从 AgentRun.config 还原）；否则回退读取 run 记录。
+        并发保护：DB 场景用 agent_runs.status 的条件更新抢占——
+        只有一个 resume 能把 waiting_human 改成 running，输者抛 RuntimeError（API 返回 409）。
+        """
         if not self.checkpoint:
             raise RuntimeError("resume requires a checkpoint store")
         state = self.checkpoint.load(run_id)
@@ -228,7 +302,9 @@ class AgentRuntime:
         if state.status != STATUS_WAITING_HUMAN or not state.pending_approval:
             raise RuntimeError(f"run {run_id} is not waiting for approval (status={state.status})")
 
-        cfg = self._config_from_run(db, run_id)
+        cfg = config or self._config_from_run(db, run_id)
+        if not self._claim_run(db, run_id):
+            raise RuntimeError(f"run {run_id} was resumed by another request")
         sink = self._make_sink(db, run_id)
         last_seq = self._last_seq(db, run_id)
         em = Emitter(run_id, sink, start_seq=last_seq)
@@ -245,8 +321,19 @@ class AgentRuntime:
         )
         state.pending_approval = None
         state.status = STATUS_RUNNING
+        # 游标指向 pending 项；它已处理完，下一个是 cursor+1
+        state.tool_batch_cursor += 1
         self._save_checkpoint(state, "approval_resolved", em)
         self._upsert_run(db, state, cfg)
+
+        # 同批剩余工具：从游标续跑（老 checkpoint 无批次时跳过，直接回主循环）
+        batch = state.tool_batch or []
+        if state.tool_batch_cursor < len(batch):
+            outcome = self._process_batch(state, batch, cfg, em, db)
+            if outcome == "paused":
+                return RunResult(state, self._events_of(em))
+            if outcome == "fatal":
+                return self._finish(state, cfg, em, db)
         return self._loop(state, cfg, em, db)
 
     # ---------- 主循环 ----------
@@ -281,11 +368,10 @@ class AgentRuntime:
                         strategy="auto", max_tools=cfg.max_tools, task_hint=str(state.scratchpad.get("task", ""))
                     )
                 else:
-                    selection = ToolSelection(
-                        strategy="allowlist" if cfg.tool_allowlist else ("tags" if cfg.tool_tags else "all"),
-                        allow=cfg.tool_allowlist,
-                        tags=cfg.tool_tags,
+                    strategy = (
+                        "allowlist" if cfg.tool_allowlist is not None else ("tags" if cfg.tool_tags else "all")
                     )
+                    selection = ToolSelection(strategy=strategy, allow=cfg.tool_allowlist, tags=cfg.tool_tags)
                 bundle = planner.assemble(state.messages, self.registry, selection)
                 state.context_snapshots[str(state.iteration)] = bundle.summary()
                 em.emit(CONTEXT_ASSEMBLED, iteration=state.iteration, parent=parent, data=bundle.summary())
@@ -334,57 +420,14 @@ class AgentRuntime:
                         for c in response.tool_calls
                     ],
                 )
+                # 本轮工具批次：审批暂停时整批持久化，恢复后续跑
+                state.tool_batch = [dict(c) for c in response.tool_calls]
+                state.tool_batch_cursor = 0
 
-                fatal = False
-                for call in response.tool_calls:
-                    verdict = self.guards.check(state, call)
-                    em.emit(
-                        GUARD_CHECKED,
-                        iteration=state.iteration,
-                        parent=parent,
-                        data={
-                            "tool": call["name"],
-                            "allowed": verdict.allowed,
-                            "fatal": verdict.fatal,
-                            "reason": verdict.reason,
-                            "guard": verdict.guard,
-                            "cached": verdict.cached_result is not None,
-                        },
-                    )
-                    if not verdict.allowed and verdict.fatal:
-                        state.status = verdict.status or STATUS_BLOCKED
-                        state.error = verdict.reason
-                        fatal = True
-                        break
-                    if not verdict.allowed:
-                        tool_result = {"error": verdict.reason}
-                        self._record_tool_returned(em, state.iteration, call, tool_result, 0, blocked=True)
-                    elif verdict.cached_result is not None:
-                        tool_result = verdict.cached_result
-                        self._record_tool_returned(em, state.iteration, call, tool_result, 0, cached=True)
-                    else:
-                        tool = self.registry.find(call["name"])  # 不抛；未知工具走 _execute_tool 的 UnknownTool 分支
-                        if tool is not None and tool.requires_approval:
-                            state.pending_approval = {"tool_call": call}
-                            state.status = STATUS_WAITING_HUMAN
-                            em.emit(
-                                APPROVAL_REQUESTED,
-                                iteration=state.iteration,
-                                parent=parent,
-                                data={"tool": call["name"], "arguments": call["arguments"], "tool_call_id": call["id"]},
-                            )
-                            self._save_checkpoint(state, "approval", em)
-                            self._upsert_run(db, state, cfg)
-                            return RunResult(state, self._events_of(em))
-                        tool_result = self._execute_tool(state, call, em, cfg)
-                    state.add_message(
-                        role="tool",
-                        tool_call_id=call["id"],
-                        content=json.dumps(tool_result, ensure_ascii=False, default=str),
-                    )
-                    self._save_checkpoint(state, "tool_end", em)
-
-                if fatal:
+                outcome = self._process_batch(state, state.tool_batch, cfg, em, db)
+                if outcome == "paused":
+                    return RunResult(state, self._events_of(em))
+                if outcome == "fatal":
                     break
 
             if state.status == STATUS_RUNNING:
@@ -399,9 +442,81 @@ class AgentRuntime:
             state.status = STATUS_FAILED
             state.error = f"{type(e).__name__}: {e}"
             em.emit(RUN_FAILED, iteration=state.iteration, data={"error": state.error})
-        finally:
-            self._upsert_run(db, state, cfg)
+        return self._finish(state, cfg, em, db)
 
+    # ---------- 工具批次 ----------
+
+    def _process_batch(
+        self, state: AgentState, calls: list[dict], cfg: RunConfig, em: Emitter, db: Session | None
+    ) -> str:
+        """处理一轮 tool_calls（从 state.tool_batch_cursor 起）。返回 done / fatal / paused。
+
+        不变量：每个 assistant.tool_call_id 最终都有对应 tool 消息——
+        遇到需审批工具时先推进游标到该项、持久化整批再暂停，恢复后从这里续跑。
+        """
+        parent = f"iteration:{state.iteration}"
+        for i in range(state.tool_batch_cursor, len(calls)):
+            state.tool_batch_cursor = i
+            call = calls[i]
+            verdict = self.guards.check(state, call)
+            em.emit(
+                GUARD_CHECKED,
+                iteration=state.iteration,
+                parent=parent,
+                data={
+                    "tool": call["name"],
+                    "allowed": verdict.allowed,
+                    "fatal": verdict.fatal,
+                    "reason": verdict.reason,
+                    "guard": verdict.guard,
+                    "cached": verdict.cached_result is not None,
+                },
+            )
+            if not verdict.allowed and verdict.fatal:
+                state.status = verdict.status or STATUS_BLOCKED
+                state.error = verdict.reason
+                return "fatal"
+            if not verdict.allowed:
+                tool_result = {"error": verdict.reason}
+                self._record_tool_returned(em, state.iteration, call, tool_result, 0, blocked=True)
+            elif verdict.cached_result is not None:
+                tool_result = verdict.cached_result
+                self._record_tool_returned(em, state.iteration, call, tool_result, 0, cached=True)
+            else:
+                tool = self.registry.find(call["name"])  # 不抛；未知工具走 _execute_tool 的 UnknownTool 分支
+                if tool is not None and tool.requires_approval:
+                    state.pending_approval = {"tool_call": call}
+                    state.status = STATUS_WAITING_HUMAN
+                    em.emit(
+                        APPROVAL_REQUESTED,
+                        iteration=state.iteration,
+                        parent=parent,
+                        data={
+                            "tool": call["name"],
+                            "arguments": call["arguments"],
+                            "tool_call_id": call["id"],
+                            "batch_size": len(calls),
+                            "batch_index": i,
+                        },
+                    )
+                    self._save_checkpoint(state, "approval", em)
+                    self._upsert_run(db, state, cfg)
+                    return "paused"
+                tool_result = self._execute_tool(state, call, em, cfg)
+            state.add_message(
+                role="tool",
+                tool_call_id=call["id"],
+                content=json.dumps(tool_result, ensure_ascii=False, default=str),
+            )
+            state.tool_batch_cursor = i + 1
+            self._save_checkpoint(state, "tool_end", em)
+        state.tool_batch = None
+        state.tool_batch_cursor = 0
+        return "done"
+
+    def _finish(self, state: AgentState, cfg: RunConfig, em: Emitter, db: Session | None) -> RunResult:
+        """run 收尾：终态事件 + 最终落库。_loop 正常/异常结束、resume 批次 fatal 共用。"""
+        self._upsert_run(db, state, cfg)
         if state.status == STATUS_COMPLETED:
             em.emit(
                 RUN_COMPLETED,
@@ -448,7 +563,9 @@ class AgentRuntime:
 
         if "error" in result:
             state.usage.tool_errors += 1
-        elif cfg.idempotency and tool.idempotent:
+        elif cfg.idempotency and (tool.idempotent or approved):
+            # 幂等记录：天然幂等工具，以及人工审批过的工具（副作用动作，run 内不得重复执行）。
+            # 注意 at-least-once：进程在"已执行未落盘"窗口崩溃时，恢复后可能再执行一次。
             from app.agent.tools import canonical_key
 
             state.executed[canonical_key(call["name"], call["arguments"])] = result
@@ -504,14 +621,20 @@ class AgentRuntime:
         row.final_content = state.final_content
         row.error = state.error
         row.usage = state.usage.__dict__
-        row.config = {
-            "max_iterations": cfg.max_iterations,
-            "token_budget": cfg.token_budget,
-            "tool_allowlist": sorted(cfg.tool_allowlist) if cfg.tool_allowlist else None,
-            "context_budget": cfg.context_budget,
-            "keep_recent": cfg.keep_recent,
-        }
+        row.config = cfg.to_persist()
         db.commit()
+
+    def _claim_run(self, db: Session | None, run_id: str) -> bool:
+        """并发恢复抢占：condition update，只有一个请求能把 waiting_human 抢成 running。"""
+        if db is None:
+            return True
+        updated = (
+            db.query(AgentRun)
+            .filter(AgentRun.run_id == run_id, AgentRun.status == STATUS_WAITING_HUMAN)
+            .update({AgentRun.status: STATUS_RUNNING}, synchronize_session=False)
+        )
+        db.commit()
+        return bool(updated)
 
     def _make_sink(self, db: Session | None, run_id: str) -> EventSink:
         sinks: list[EventSink] = [self._sink] if self._sink is not None else [InMemorySink()]
@@ -528,14 +651,7 @@ class AgentRuntime:
         if db is not None:
             row = db.query(AgentRun).filter(AgentRun.run_id == run_id).first()
             if row and row.config:
-                c = row.config
-                return RunConfig(
-                    max_iterations=c.get("max_iterations", 10),
-                    token_budget=c.get("token_budget", 50_000),
-                    tool_allowlist=set(c["tool_allowlist"]) if c.get("tool_allowlist") else None,
-                    context_budget=c.get("context_budget", 12_000),
-                    keep_recent=c.get("keep_recent", 6),
-                )
+                return RunConfig.from_persist(row.config)
         return RunConfig()
 
     def _last_seq(self, db: Session | None, run_id: str) -> int:
@@ -548,7 +664,7 @@ class AgentRuntime:
 
     def _tool_names(self, cfg: RunConfig) -> list[str]:
         names = self.registry.names()
-        return sorted(cfg.tool_allowlist) if cfg.tool_allowlist else names
+        return sorted(cfg.tool_allowlist) if cfg.tool_allowlist is not None else names
 
     def _planner_for(self, cfg: RunConfig) -> ContextPlanner:
         """按 run 配置构造 planner。预算来自 cfg；压缩参数用默认。"""

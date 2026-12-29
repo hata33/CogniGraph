@@ -82,12 +82,13 @@ class EvaluatorSpec:
 
 @dataclass
 class ExperimentConfig:
-    target_type: str  # rag / agent / function
+    target_type: str  # rag / agent / function / lightrag / unified
     target_config: dict[str, Any]  # mode / tools / model 等
     evaluators: list[EvaluatorSpec]
     repeat: int = 1  # 重复次数（LLM 有随机性时取多次）
     max_workers: int = 1  # 并行 worker 数；agent 目标强制串行（有状态 + DB 会话）
     seed: int | None = None
+    provider: str = "native"  # 评估引擎：native（自研）/ deepeval（官方对照）
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -97,6 +98,7 @@ class ExperimentConfig:
             "repeat": self.repeat,
             "max_workers": self.max_workers,
             "seed": self.seed,
+            "provider": self.provider,
         }
 
     @classmethod
@@ -108,6 +110,7 @@ class ExperimentConfig:
             repeat=d.get("repeat", 1),
             max_workers=d.get("max_workers", 1),
             seed=d.get("seed"),
+            provider=d.get("provider", "native"),
         )
 
 
@@ -148,6 +151,10 @@ class CaseResult:
     latency_ms: int = 0
     trace: dict[str, Any] = field(default_factory=dict)  # Runtime events / RetrievalTrace
     error: str | None = None
+    # V0.9.1 四态：评估状态与指标状态解耦。
+    # 仅完整通过的样本标记 passed=True。
+    # status ∈ passed / failed / skipped / error / partial（部分指标 skipped，其余通过）。
+    status: str = "passed"  # 由 runner 从 scores 推导，见 _case_status
 
     @property
     def weighted_score(self) -> float:
@@ -159,6 +166,7 @@ class CaseResult:
             "output": self.output,
             "scores": [s.to_dict() for s in self.scores],
             "passed": self.passed,
+            "status": self.status,
             "attribution": self.attribution.to_dict() if self.attribution else None,
             "latency_ms": self.latency_ms,
             "trace": self.trace,
@@ -180,12 +188,72 @@ class ExperimentResult:
     latency_p50_ms: int
     latency_p95_ms: int
     case_results: list[CaseResult] = field(default_factory=list)
+    # ---- V0.9.1 四态聚合（与指标四态对齐）----
+    protocol: str = "legacy"
+    comparison_key: str = ""
+    n_failed: int = 0
+    n_skipped: int = 0  # 评估器没跑成的 case（无任何有效评估）
+    n_error: int = 0  # 评估器执行异常的 case
+    n_partial: int = 0  # 有有效评估且通过，但部分指标 skipped
+
+    @classmethod
+    def from_summary(cls, data: dict[str, Any]) -> ExperimentResult:
+        """旧实验没有互斥状态，不从旧通过率反推缺失数据。"""
+        fields = {k: v for k, v in data.items() if k in cls.__dataclass_fields__ and k != "case_results"}
+        if data.get("protocol") == "v3":
+            for state, count in data["status_counts"].items():
+                fields[f"n_{state}"] = count
+        return cls(**fields)
+
+    @property
+    def rates(self) -> dict[str, Any]:
+        if self.protocol != "v3":
+            return {"protocol": self.protocol}
+        return {
+            "protocol": self.protocol,
+            "status_counts": {
+                "passed": self.n_passed,
+                "failed": self.n_failed,
+                "skipped": self.n_skipped,
+                "error": self.n_error,
+                "partial": self.n_partial,
+            },
+            "eval_coverage": round(self.eval_coverage, 4),
+            "valid_pass_rate": round(self.valid_pass_rate, 4) if self.valid_pass_rate is not None else None,
+        }
+
+    @property
+    def skipped_rate(self) -> float:
+        return self.n_skipped / self.n_cases if self.n_cases else 0.0
+
+    @property
+    def error_rate(self) -> float:
+        return self.n_error / self.n_cases if self.n_cases else 0.0
+
+    @property
+    def n_valid(self) -> int:
+        """有效评估 case 数（拿到了明确通过/失败判定的）。"""
+        return self.n_passed + self.n_failed
+
+    @property
+    def eval_coverage(self) -> float:
+        """评估覆盖率 = 有效评估 / 总样本。100% 才能解读 pass_rate。"""
+        return self.n_valid / self.n_cases if self.n_cases else 0.0
+
+    @property
+    def valid_pass_rate(self) -> float | None:
+        """有效通过率 = passed / (passed+failed)。
+
+        有效评估数为 0 时为 None（不可用）——不是 0.0（0.0 会冒充"测了全挂"）。
+        """
+        return self.n_passed / self.n_valid if self.n_valid else None
 
     def to_dict(self, *, with_cases: bool = True) -> dict[str, Any]:
         d = {
             "experiment_id": self.experiment_id,
             "dataset_id": self.dataset_id,
             "n_cases": self.n_cases,
+            "comparison_key": self.comparison_key,
             "n_passed": self.n_passed,
             "pass_rate": round(self.pass_rate, 4),
             "mean_score": round(self.mean_score, 4),
@@ -197,6 +265,9 @@ class ExperimentResult:
             "attribution_counts": self.attribution_counts,
             "latency_p50_ms": self.latency_p50_ms,
             "latency_p95_ms": self.latency_p95_ms,
+            **self.rates,
+            "skipped_rate": round(self.skipped_rate, 4),
+            "error_rate": round(self.error_rate, 4),
         }
         if with_cases:
             d["case_results"] = [c.to_dict() for c in self.case_results]

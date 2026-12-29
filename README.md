@@ -44,7 +44,7 @@ docs/       10-platform-vision 为最高定位；模块设计在 docs/modules/
 | --- | --- |
 | [docs/10-platform-vision.md](docs/10-platform-vision.md) | **最高优先级定位**：六大引擎、架构、路线图 V0.1～V1.0（与其他文档冲突以此为准） |
 | [docs/08-positioning.md](docs/08-positioning.md) | 历史定位：从知识库到企业能力引擎（已被 10 取代，技术内容仍有效） |
-| [docs/09-prd.md](docs/09-prd.md) | PRD 草案 V0.1：功能拆分、数据库、验收标准（菜单结构待按 10 重写） |
+| [docs/09-prd.md](docs/09-prd.md) | PRD 草案 V0.2 · 季度投后风险排查、业务角色、评审跟进及验收案例 |
 | [docs/01-vision.md](docs/01-vision.md) | 早期定位、目标、技术主线、面试叙述 |
 | [docs/02-architecture.md](docs/02-architecture.md) | 五层技术架构、六个子系统、技术选型 |
 | [docs/03-roadmap.md](docs/03-roadmap.md) | 早期 12～14 周计划（阶段体系已被 10 的 V0.x 取代，阶段 1～2 的成果保留） |
@@ -57,6 +57,12 @@ docs/       10-platform-vision 为最高定位；模块设计在 docs/modules/
 | [docs/modules/03-agent-runtime.md](docs/modules/03-agent-runtime.md) | Agent Runtime：Loop、State、Tool Registry、Checkpoint、Guard、事件模型、Context Engine（V0.2） |
 | [docs/modules/04-rag.md](docs/modules/04-rag.md) | RAG Engine：分词、BM25、向量、RRF、Retriever、索引器（V0.3） |
 | [docs/modules/05-evaluation.md](docs/modules/05-evaluation.md) | Evaluation System：评估器、Target 协议、归因、对比（V0.7 骨架） |
+| [docs/modules/06-lightrag-integration.md](docs/modules/06-lightrag-integration.md) | LightRAG 集成：桥接层四坑、图谱索引生命周期、Agent 工具（V0.8） |
+| [docs/modules/07-deepeval-integration.md](docs/modules/07-deepeval-integration.md) | DeepEval 官方对照：Provider 协议、四态语义、指标映射表（V0.8） |
+| [docs/modules/08-unified-retrieval.md](docs/modules/08-unified-retrieval.md) | 统一检索协议：字段诚实原则、可比范围声明（V0.8） |
+| [docs/modules/09-evaluation-benchmark.md](docs/modules/09-evaluation-benchmark.md) | 评估基准：数据集设计、实验 A/B/C（V0.8） |
+| [docs/experiments/](docs/experiments/) | 对照实验报告（真实结果 JSON 在 results/） |
+| [docs/interview/](docs/interview/) | 面试准备：52 题集、介绍三层版、演示指南、源码阅读与两周计划 |
 
 ## 开发模式
 
@@ -96,6 +102,10 @@ cd frontend && pnpm build && pnpm lint
 - [x] **Context Engine 骨架**：token 估算、预算分配、工具筛选（all/allowlist/tags）、三级历史压缩、`context_assembled` 事件、Inspector 回放端点（2026-12-24）
 - [x] **Agent Debugger 前端**：Runs 列表 / 事件时间线（按迭代分组）/ Context Inspector / Checkpoint 回放 / HITL 审批恢复（2026-12-25）
 - [x] **Evaluation System 骨架**：8 种评估器（含 ranking、llm_judge、ndcg）、3 种 Target、错误归因、实验对比、并行执行、Human 人工复核接口（2026-12-25）
+- [x] **V0.8 可靠性修复**：RuntimeFactory 统一四处构建（/run 与 /stream 契约一致、resume 全配置还原、并发恢复抢占）、HITL 多工具批次持久化与游标续跑、RAG 重复检索调用消除、Windows 兼容（tiktoken 词表/MCP env）（2026-12-27）
+- [x] **V0.8 LightRAG 深度集成**：统一检索协议（Native/LightRAG 同一 Provider 接口）、图谱索引生命周期（状态机/代数/失败重试）、知识库双索引管线、Agent search_graph 工具（Token 预算截断）（2026-12-27）
+- [x] **V0.8 DeepEval 官方对照**：可选依赖组、Provider 协议四态语义、GatewayJudgeModel、7 个官方指标真实调用、native↔deepeval 映射表（2026-12-27）
+- [x] **V0.8 评估基准**：虚构企业风险数据集（12 文档 + 60 题，答案机器可溯）、实验 A/B/C 真实结果落盘、评估框架前端切换（2026-12-27）
 - [x] **Evaluation Lab 页面**：数据集管理、实验运行（RAG 模式对照）、结果详情（归因 + 人工复核按钮）、多实验对比（2026-12-25）
 - [x] **Ontology Studio 页面**：版本治理（校验/发布/Diff）、概念树、关系、规则、能力、证据审核（2026-12-25）
 - [x] **Agent Memory**：长期记忆表 + BM25 检索 + remember/recall_memory 工具 + Runtime 自动召回注入（2026-12-25）
