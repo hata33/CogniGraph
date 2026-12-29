@@ -32,6 +32,8 @@ dependencies = [
 worker = ["celery>=5.4", "redis>=5.0"]
 # 评估对照框架（可选）：不装时 provider 注册表不含 deepeval，基础服务零依赖
 deepeval = ["deepeval>=4.3.7,<5"]
+# LightRAG PostgreSQL 存储后端（CG_LIGHTRAG_STORAGE=postgres 时需要；含 AGE 图扩展）
+lightrag-pg = ["asyncpg>=0.29", "pgvector>=0.3"]
 
 [dependency-groups]
 dev = [

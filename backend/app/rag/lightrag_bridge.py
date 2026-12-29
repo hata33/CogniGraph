@@ -140,11 +140,43 @@ def _make_embedding_func():
     )
 
 
-def get_lightrag(index_name: str = "default") -> LightRAG:
-    """按索引名取（懒建）LightRAG 实例。存储全部走内置实现，无外部依赖。
+# 存储后端预设：CG_LIGHTRAG_STORAGE 选择。默认本地文件（零依赖），postgres
+# 用于多实例部署（vendor/lightrag/kg/postgres_impl.py，读 POSTGRES_* 环境变量）。
+_STORAGE_BACKENDS: dict[str, dict[str, str]] = {
+    "local": {
+        "kv_storage": "JsonKVStorage",
+        "vector_storage": "NanoVectorDBStorage",
+        "graph_storage": "NetworkXStorage",
+        "doc_status_storage": "JsonDocStatusStorage",
+    },
+    "postgres": {
+        "kv_storage": "PGKVStorage",
+        "vector_storage": "PGVectorStorage",
+        "graph_storage": "PGGraphStorage",
+        "doc_status_storage": "PGDocStatusStorage",
+    },
+}
 
-    注意：JsonKV/NanoVectorDB/NetworkX 均为本地文件存储——多进程部署时各进程
-    持有独立实例与缓存，写不一致；需多实例时换 PostgreSQL 存储后端（后续工作）。
+
+def _storage_backend() -> dict[str, str]:
+    import os
+
+    name = os.environ.get("CG_LIGHTRAG_STORAGE", "local")
+    backend = _STORAGE_BACKENDS.get(name)
+    if backend is None:
+        raise ValueError(f"unknown LightRAG storage backend: {name!r} (allowed: {sorted(_STORAGE_BACKENDS)})")
+    return backend
+
+
+def get_lightrag(index_name: str = "default") -> LightRAG:
+    """按索引名取（懒建）LightRAG 实例。
+
+    存储后端由 CG_LIGHTRAG_STORAGE 选择：
+    - local（默认）：JsonKV/NanoVectorDB/NetworkX 本地文件——零依赖单进程。
+      多进程部署时各进程持有独立缓存，写不一致。
+    - postgres：四种存储全进一个 PG 库（KV/向量[pgvector]/图[Apache AGE]/文档
+      状态），连接参数读 POSTGRES_* 环境变量（见 deploy/compose.lightrag.yaml）。
+      workspace 取索引名——同一库多索引数据隔离。
     """
     _check_index_name(index_name)
     with _lock:
@@ -152,6 +184,7 @@ def get_lightrag(index_name: str = "default") -> LightRAG:
         if rag is None:
             work_dir = _WORK_DIR / index_name
             work_dir.mkdir(parents=True, exist_ok=True)
+            storage = _storage_backend()
             rag = LightRAG(
                 working_dir=str(work_dir),
                 llm_model_func=_make_llm_func(LLMGateway()),
@@ -159,6 +192,8 @@ def get_lightrag(index_name: str = "default") -> LightRAG:
                 embedding_func=_make_embedding_func(),
                 chunk_token_size=800,
                 chunk_overlap_token_size=120,
+                workspace=index_name,
+                **storage,
             )
             _instances[index_name] = rag
         return rag
@@ -190,6 +225,12 @@ async def aclose() -> None:
         except Exception:  # noqa: BLE001 — 关闭阶段尽力而为，不中断其余实例
             pass
         _instances.pop(name, None)
+
+
+def drop_all_instances() -> None:
+    """丢弃全部缓存实例（测试隔离用；逐个走 drop_instance 的 finalize 语义）。"""
+    for name in list(_instances):
+        drop_instance(name)
 
 
 def close_sync() -> None:

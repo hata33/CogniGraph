@@ -1,0 +1,38 @@
+# LightRAG PostgreSQL 存储后端（可选：多实例部署用）
+#
+# 默认模式（CG_LIGHTRAG_STORAGE 未设置）用本地文件，零依赖，不需要本文件。
+# 多进程/多实例部署时数据隔离需切 PG：
+#   1. docker compose -f deploy/compose.lightrag.yaml up -d
+#   2. backend/.env 追加：
+#      CG_LIGHTRAG_STORAGE=postgres
+#      POSTGRES_HOST=localhost
+#      POSTGRES_PORT=5433
+#      POSTGRES_USER=lightrag
+#      POSTGRES_PASSWORD=lightrag_dev
+#      POSTGRES_DATABASE=lightrag
+#      POSTGRES_AUTO_MIGRATE=true
+#   3. 安装依赖组：uv sync --extra lightrag-pg
+#
+# 镜像说明：apache/age = PostgreSQL 16 + Apache AGE 扩展（LightRAG 图查询用）。
+# pgvector 由镜像内预置或 POSTGRES_AUTO_MIGRATE 首次建表时启用——
+# 若镜像缺 pgvector，进容器执行：CREATE EXTENSION IF NOT EXISTS vector;
+services:
+  postgres-lightrag:
+    image: apache/age:release_PG16_1.5.0
+    container_name: cognigraph-lightrag-pg
+    environment:
+      POSTGRES_USER: lightrag
+      POSTGRES_PASSWORD: lightrag_dev
+      POSTGRES_DB: lightrag
+    ports:
+      - "5433:5432"
+    volumes:
+      - lightrag_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lightrag -d lightrag"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  lightrag_pg:
