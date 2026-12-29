@@ -6,10 +6,11 @@ import { useT } from '../i18n'
 import { useAppStore } from '../stores/useAppStore'
 import type { DocSummary } from '../types'
 
-const PIPELINE = ['保存', '解析', '切分', '分类打标', '向量化（阶段 3）', '本体抽取（阶段 2）']
+const PIPELINE_ZH = ['保存', '解析', '切分', '分类打标', '向量化（阶段 3）', '本体抽取（阶段 2）']
+const PIPELINE_EN = ['Save', 'Parse', 'Chunk', 'Auto-tag', 'Embedding (phase 3)', 'Ontology extraction (phase 2)']
 
 export default function Dashboard() {
-  const { t } = useT()
+  const { t, locale } = useT()
   const models = useAppStore((s) => s.models)
   const [docs, setDocs] = useState<DocSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -32,7 +33,7 @@ export default function Dashboard() {
           {t('menu.overview')}
         </Typography.Title>
         <Typography.Text type="secondary">
-          让 AI 成为受企业知识、规则、数据和权限约束的可靠执行者
+          {t('dashboard.tagline')}
         </Typography.Text>
       </div>
 
@@ -40,8 +41,8 @@ export default function Dashboard() {
         <Alert
           type="info"
           showIcon
-          message="尚未配置模型密钥"
-          description="文档可以解析和切分，但分类打标与模型调用不可用。请在 backend/.env 中设置 DEEPSEEK_API_KEY 和/或 DASHSCOPE_API_KEY。"
+          message={t('dashboard.noKey')}
+          description={t('dashboard.noKey.desc')}
         />
       )}
       {error && <Alert type="error" showIcon message={error} />}
@@ -49,37 +50,37 @@ export default function Dashboard() {
       <Row gutter={16}>
         <Col span={6}>
           <Card>
-            <Statistic title="文档" value={docs?.length ?? '—'} />
+            <Statistic title={t('dashboard.stat.docs')} value={docs?.length ?? '—'} />
           </Card>
         </Col>
         <Col span={6}>
           <Card>
-            <Statistic title="分块" value={docs ? chunks : '—'} />
+            <Statistic title={t('dashboard.stat.chunks')} value={docs ? chunks : '—'} />
           </Card>
         </Col>
         <Col span={6}>
           <Card>
-            <Statistic title="可用模型" value={available} suffix={`/ ${models.length || '—'}`} />
+            <Statistic title={t('dashboard.models')} value={available} suffix={`/ ${models.length || '—'}`} />
           </Card>
         </Col>
         <Col span={6}>
           <Card>
-            <Statistic title="解析失败" value={docs ? failed : '—'} valueStyle={{ color: failed ? '#cf1322' : undefined }} />
+            <Statistic title={t('dashboard.stat.failed')} value={docs ? failed : '—'} valueStyle={{ color: failed ? '#cf1322' : undefined }} />
           </Card>
         </Col>
       </Row>
 
-      <Card title="知识入库流水线">
+      <Card title={t('dashboard.pipeline')}>
         <Steps
           size="small"
           current={docs?.length ? 3 : 0}
-          items={PIPELINE.map((t) => ({ title: t }))}
+          items={(locale === 'zh' ? PIPELINE_ZH : PIPELINE_EN).map((t) => ({ title: t }))}
         />
       </Card>
 
-      <Card title="模型路由">
+      <Card title={t('dashboard.modelRoute')}>
         {models.length === 0 && !error ? (
-          <Typography.Text type="secondary">加载中…</Typography.Text>
+          <Typography.Text type="secondary">{t('common.loading')}</Typography.Text>
         ) : (
           <Space wrap>
             {models.map((m) => (
