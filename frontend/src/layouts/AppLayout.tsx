@@ -1,8 +1,9 @@
-import { ApartmentOutlined, AppstoreOutlined, BarChartOutlined, BugOutlined, CloudUploadOutlined, ExperimentOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons'
-import { Alert, Layout, Menu, Typography, theme } from 'antd'
+import { ApartmentOutlined, AppstoreOutlined, BarChartOutlined, BugOutlined, CloudUploadOutlined, ExperimentOutlined, GlobalOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons'
+import { Alert, Button, Layout, Menu, Typography, theme } from 'antd'
 import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 
+import { useLocaleStore, useT } from '../i18n'
 import { useAppStore } from '../stores/useAppStore'
 
 // 后续阶段的模块：先占位，点击提示「规划中」
@@ -14,6 +15,8 @@ export default function AppLayout() {
   } = theme.useToken()
   const location = useLocation()
   const healthy = useAppStore((s) => s.healthy)
+  const { t, locale } = useT()
+  const setLocale = useLocaleStore((s) => s.setLocale)
 
   useEffect(() => {
     useAppStore.getState().checkHealth()
@@ -27,63 +30,71 @@ export default function AppLayout() {
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Layout.Sider width={232} theme="light">
-        <div style={{ padding: '20px 20px 12px' }}>
+        <div style={{ padding: '20px 20px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Typography.Title level={4} style={{ margin: 0 }}>
             CogniGraph
           </Typography.Title>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            Understand · Reason · Execute
-          </Typography.Text>
+          <Button
+            size="small"
+            type="text"
+            icon={<GlobalOutlined />}
+            onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}
+            title={locale === 'zh' ? 'Switch to English' : '切换到中文'}
+          >
+            {locale === 'zh' ? 'EN' : '中'}
+          </Button>
         </div>
+        <Typography.Text type="secondary" style={{ fontSize: 12, padding: '0 20px' }}>
+          Understand · Reason · Execute
+        </Typography.Text>
         <Menu
           mode="inline"
           selectedKeys={[activeKey]}
           items={[
-            { key: '/', icon: <AppstoreOutlined />, label: <NavLink to="/">总览</NavLink> },
+            { key: '/', icon: <AppstoreOutlined />, label: <NavLink to="/">{t('menu.overview')}</NavLink> },
             {
               key: '/knowledge',
               icon: <CloudUploadOutlined />,
-              label: <NavLink to="/knowledge">知识资产中心</NavLink>,
+              label: <NavLink to="/knowledge">{t('menu.knowledge')}</NavLink>,
             },
             {
               key: '/llm',
               icon: <ExperimentOutlined />,
-              label: <NavLink to="/llm">LLM Gateway</NavLink>,
+              label: <NavLink to="/llm">{t('menu.llm')}</NavLink>,
             },
             {
               key: '/supervisor',
               icon: <ApartmentOutlined />,
-              label: <NavLink to="/supervisor">多 Agent 编排</NavLink>,
+              label: <NavLink to="/supervisor">{t('menu.supervisor')}</NavLink>,
             },
             {
               key: '/debugger',
               icon: <BugOutlined />,
-              label: <NavLink to="/debugger">Agent Debugger</NavLink>,
+              label: <NavLink to="/debugger">{t('menu.debugger')}</NavLink>,
             },
             {
               key: '/ontology',
               icon: <ApartmentOutlined />,
-              label: <NavLink to="/ontology">Ontology Studio</NavLink>,
+              label: <NavLink to="/ontology">{t('menu.ontology')}</NavLink>,
             },
             {
               key: '/eval',
               icon: <BarChartOutlined />,
-              label: <NavLink to="/eval">Evaluation Lab</NavLink>,
+              label: <NavLink to="/eval">{t('menu.eval')}</NavLink>,
             },
             {
               key: '/risk',
               icon: <SafetyCertificateOutlined />,
-              label: <NavLink to="/risk">风险评审</NavLink>,
+              label: <NavLink to="/risk">{t('menu.risk')}</NavLink>,
             },
             {
               key: '/rag',
               icon: <SearchOutlined />,
-              label: <NavLink to="/rag">RAG Playground</NavLink>,
+              label: <NavLink to="/rag">{t('menu.rag')}</NavLink>,
             },
             {
               type: 'divider',
             },
-
           ]}
         />
       </Layout.Sider>

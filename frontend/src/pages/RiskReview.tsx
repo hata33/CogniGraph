@@ -11,25 +11,20 @@ import { App as AntApp } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 
 import { errorText, ontologyApi, riskApi } from '../api/client'
+import { useT } from '../i18n'
 import type { RiskReviewRow, AuditEvaluation } from '../api/client'
 import type { OntologyInfo, OntologyVersion } from '../types'
 
-const levelMeta: Record<string, { color: string; label: string }> = {
-  HIGH: { color: 'red', label: '高风险（立即处理）' },
-  MEDIUM: { color: 'orange', label: '关注（持续观察）' },
-  INFO: { color: 'green', label: '正常' },
-  REVIEW_REQUIRED: { color: 'purple', label: '待补件（缺数据不判安全）' },
+const levelColor: Record<string, string> = {
+  HIGH: 'red', MEDIUM: 'orange', INFO: 'green', REVIEW_REQUIRED: 'purple',
 }
-
-const auditStatusMeta: Record<string, { color: string; label: string }> = {
-  hit: { color: 'red', label: '命中' },
-  not_hit: { color: 'default', label: '未命中' },
-  missing_data: { color: 'purple', label: '缺数据' },
-  error: { color: 'volcano', label: '评估异常' },
+const auditStatusColor: Record<string, string> = {
+  hit: 'red', not_hit: 'default', missing_data: 'purple', error: 'volcano',
 }
 
 export default function RiskReview() {
   const { message } = AntApp.useApp()
+  const { t } = useT()
   const [ontologies, setOntologies] = useState<OntologyInfo[]>([])
   const [versions, setVersions] = useState<OntologyVersion[]>([])
   const [versionId, setVersionId] = useState<number | null>(null)
@@ -128,7 +123,7 @@ export default function RiskReview() {
         i => i.name === instanceName,
       )
       if (!inst) {
-        message.warning('未找到该企业实例，请先生成审计批次获取实例数据')
+        message.warning('未找到该企业实例，请先重选本体并生成审计批次获取实例数据')
         return
       }
       const d = await riskApi.exposureExplain(versionId, inst.id)
@@ -140,7 +135,7 @@ export default function RiskReview() {
 
   const reviewColumns = [
     {
-      title: '企业',
+      title: t('risk.col.enterprise'),
       dataIndex: 'name',
       width: 200,
       render: (name: string) => (
@@ -150,18 +145,18 @@ export default function RiskReview() {
       ),
     },
     {
-      title: '等级',
+      title: t('risk.col.level'),
       dataIndex: 'level',
       width: 160,
-      render: (level: string) => <Tag color={levelMeta[level]?.color}>{levelMeta[level]?.label ?? level}</Tag>,
+      render: (level: string) => <Tag color={levelColor[level]}>{t('risk.level.' + level)}</Tag>,
     },
     {
-      title: '报告期',
+      title: t('risk.col.period'),
       dataIndex: 'period',
       width: 90,
     },
     {
-      title: '命中条款',
+      title: t('risk.col.ruleHits'),
       dataIndex: 'rule_hits',
       render: (hits: RiskReviewRow['rule_hits']) =>
         hits.length ? (
@@ -181,7 +176,7 @@ export default function RiskReview() {
         ),
     },
     {
-      title: '关键数值',
+      title: t('risk.col.keyFacts'),
       dataIndex: 'rule_hits',
       width: 130,
       render: (hits: RiskReviewRow['rule_hits']) => {
@@ -196,7 +191,7 @@ export default function RiskReview() {
       },
     },
     {
-      title: '待补件',
+      title: t('risk.col.missing'),
       dataIndex: 'missing_attrs',
       width: 130,
       render: (attrs: string[]) =>
@@ -205,16 +200,16 @@ export default function RiskReview() {
   ]
 
   const auditColumns = [
-    { title: '企业', dataIndex: 'instance_name', width: 200 },
-    { title: '规则', dataIndex: 'rule_code', width: 220 },
+    { title: t('risk.col.enterprise'), dataIndex: 'instance_name', width: 200 },
+    { title: t('risk.audit.col.rule'), dataIndex: 'rule_code', width: 220 },
     {
-      title: '判定',
+      title: t('risk.audit.col.status'),
       dataIndex: 'status',
       width: 110,
-      render: (s: string) => <Tag color={auditStatusMeta[s]?.color}>{auditStatusMeta[s]?.label ?? s}</Tag>,
+      render: (s: string) => <Tag color={auditStatusColor[s]}>{t('risk.audit.status.' + s)}</Tag>,
     },
     {
-      title: '关键数值',
+      title: t('risk.col.keyFacts'),
       dataIndex: 'facts_used',
       render: (f: Record<string, unknown>) =>
         Object.keys(f).length ? (
@@ -226,35 +221,35 @@ export default function RiskReview() {
         ),
     },
     {
-      title: '缺失',
+      title: t('risk.audit.col.missing'),
       dataIndex: 'missing_attrs',
       width: 120,
       render: (m: string[]) => (m.length ? <Tag color="purple">{m.join('、')}</Tag> : null),
     },
-    { title: '批次', dataIndex: 'label', width: 100, render: (l: string | null) => l ?? batchId?.slice(0, 8) },
+    { title: t('risk.audit.col.batch'), dataIndex: 'label', width: 100, render: (l: string | null) => l ?? batchId?.slice(0, 8) },
   ]
 
   return (
     <Space direction="vertical" style={{ width: '100%' }} size="large">
       <Card
-        title="风险评审（PRD 首期：企业投后风险管理）"
+        title={t('risk.title')}
         extra={
           <Space>
             <Button icon={<ReloadOutlined />} onClick={() => versionId != null && void loadReview(versionId)}>
-              刷新清单
+              {t('risk.reviewList')}
             </Button>
           </Space>
         }
       >
         <Space wrap style={{ marginBottom: 16 }}>
           <Select
-            placeholder="选择本体"
+            placeholder={t('risk.selectOntology')}
             style={{ width: 240 }}
             onChange={id => void loadVersions(Number(id))}
             options={ontologies.map(o => ({ value: o.id, label: o.name }))}
           />
           <Select
-            placeholder="选择已发布版本"
+            placeholder={t('risk.selectVersion')}
             style={{ width: 220 }}
             value={versionId}
             onChange={setVersionId}
@@ -269,7 +264,7 @@ export default function RiskReview() {
             <Alert type="info" showIcon message={review.disclaimer} style={{ marginBottom: 12 }} />
             <Descriptions size="small" column={4} style={{ marginBottom: 12 }}>
               {Object.entries(review.level_counts).map(([level, n]) => (
-                <Descriptions.Item key={level} label={levelMeta[level]?.label ?? level}>
+                <Descriptions.Item key={level} label={t('risk.level.' + level)}>
                   <Typography.Text strong>{n}</Typography.Text>
                 </Descriptions.Item>
               ))}
@@ -309,19 +304,19 @@ export default function RiskReview() {
       </Card>
 
       {exposure && (
-        <Card title={`担保传导说明：${exposure.root ?? ''}`} size="small">
+        <Card title={t('risk.exposure.title', { root: exposure.root ?? '' })} size="small">
           <Typography.Paragraph type="secondary">{exposure.summary}</Typography.Paragraph>
           {exposure.statements.length ? (
             exposure.statements.map((s, i) => (
               <Typography.Paragraph key={i}>
                 <Tag color={s.impact === 'direct' ? 'red' : 'orange'}>
-                  {s.impact === 'direct' ? '直接担保人' : '间接影响'}
+                  {s.impact === 'direct' ? t('risk.exposure.direct') : t('risk.exposure.indirect')}
                 </Tag>
                 {s.text}
               </Typography.Paragraph>
             ))
           ) : (
-            <Empty description="未识别到传导路径" />
+            <Empty description={t('risk.exposure.empty')} />
           )}
         </Card>
       )}
@@ -332,16 +327,16 @@ export default function RiskReview() {
         extra={
           <Space>
             <Input
-              placeholder="批次标签（如 2026Q3）"
+              placeholder={t('risk.audit.batchLabel')}
               style={{ width: 160 }}
               value={auditLabel}
               onChange={e => setAuditLabel(e.target.value)}
             />
             <Button type="primary" icon={<ThunderboltOutlined />} onClick={() => void runAudit()} disabled={versionId == null}>
-              生成审计批次
+              {t('risk.audit.run')}
             </Button>
             <Button icon={<AuditOutlined />} onClick={() => void loadOntologies()}>
-              重选本体
+              {t('risk.audit.pickOntology')}
             </Button>
           </Space>
         }
@@ -349,7 +344,7 @@ export default function RiskReview() {
         {audit.length ? (
           <Table rowKey={r => `${r.instance_name}-${r.rule_code}-${r.batch_id}`} size="small" columns={auditColumns} dataSource={audit} pagination={{ pageSize: 10 }} />
         ) : (
-          <Empty description="尚无审计记录——生成批次后可查看每家企业被每条规则的判定（含缺数据记录，不冒充安全）" />
+          <Empty description={t('risk.audit.empty')} />
         )}
       </Card>
     </Space>

@@ -1,0 +1,81 @@
+/**
+ * English dictionary. Keys mirror zh.ts; missing keys fall back to the
+ * Chinese source text at lookup time (see useT).
+ */
+
+export const en = {
+  // ---- Global / layout ----
+  'app.title': 'CogniGraph',
+  'menu.overview': 'Overview',
+  'menu.knowledge': 'Knowledge Hub',
+  'menu.llm': 'LLM Gateway',
+  'menu.supervisor': 'Multi-Agent Orchestration',
+  'menu.debugger': 'Agent Debugger',
+  'menu.eval': 'Evaluation Lab',
+  'menu.risk': 'Risk Review',
+  'menu.ontology': 'Ontology Studio',
+  'menu.rag': 'RAG Playground',
+  'common.refresh': 'Refresh',
+  'common.loading': 'Loading…',
+  'common.confirm': 'OK',
+  'common.cancel': 'Cancel',
+  'common.delete': 'Delete',
+  'common.create': 'Create',
+  'common.submit': 'Submit',
+  'common.search': 'Search',
+  'common.none': '—',
+  'common.selectPlaceholder': 'Select…',
+  'common.inputPlaceholder': 'Enter…',
+
+  // ---- Dashboard ----
+  'dashboard.title': 'Platform Overview',
+  'dashboard.health': 'Service Health',
+  'dashboard.health.ok': 'Healthy',
+  'dashboard.health.down': 'Unavailable',
+  'dashboard.health.unknown': 'Checking',
+  'dashboard.models': 'Available Models',
+  'dashboard.quickLinks': 'Quick Links',
+
+  // ---- Risk Review ----
+  'risk.title': 'Risk Review (PRD phase 1: post-investment risk management)',
+  'risk.selectOntology': 'Select ontology',
+  'risk.selectVersion': 'Select published version',
+  'risk.level.HIGH': 'High risk (act now)',
+  'risk.level.MEDIUM': 'Watch (ongoing attention)',
+  'risk.level.INFO': 'Normal',
+  'risk.level.REVIEW_REQUIRED': 'Docs pending (missing data ≠ safe)',
+  'risk.col.enterprise': 'Enterprise',
+  'risk.col.level': 'Level',
+  'risk.col.period': 'Period',
+  'risk.col.ruleHits': 'Triggered rules',
+  'risk.col.keyFacts': 'Key values',
+  'risk.col.missing': 'Missing docs',
+  'risk.evidence': 'Evidence',
+  'risk.suggestion': 'Suggestion',
+  'risk.suggestion.deadline': 'deadline {n} business days',
+  'risk.guarantee.provides': 'Guarantee: provides {relation} for {party}',
+  'risk.guarantee.receives': 'Guarantee: receives {relation} from {party}',
+  'risk.exposure.title': 'Guarantee exposure: {root}',
+  'risk.exposure.direct': 'Direct guarantor',
+  'risk.exposure.indirect': 'Indirect exposure',
+  'risk.exposure.empty': 'No exposure path identified',
+  'risk.audit.title': 'Rule evaluation audit (cross-quarter records)',
+  'risk.audit.batchLabel': 'Batch label (e.g. 2026Q3)',
+  'risk.audit.run': 'Run audit batch',
+  'risk.audit.pickOntology': 'Re-pick ontology',
+  'risk.audit.col.rule': 'Rule',
+  'risk.audit.col.status': 'Verdict',
+  'risk.audit.col.batch': 'Batch',
+  'risk.audit.col.missing': 'Missing',
+  'risk.audit.status.hit': 'Hit',
+  'risk.audit.status.not_hit': 'Not hit',
+  'risk.audit.status.missing_data': 'Missing data',
+  'risk.audit.status.error': 'Eval error',
+  'risk.audit.empty':
+    'No audit records yet — run a batch to see each enterprise judged by each rule (missing data included, never treated as safe)',
+  'risk.reviewList': 'Refresh list',
+  'risk.dataPending': 'Data pending',
+
+  // ---- Supervisor ----
+  'supervisor.title': 'Multi-Agent Orchestration',
+} as const

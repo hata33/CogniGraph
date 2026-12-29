@@ -1,6 +1,9 @@
 import { App as AntApp, ConfigProvider } from 'antd'
+import enUS from 'antd/locale/en_US'
 import zhCN from 'antd/locale/zh_CN'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
+
+import { useLocaleStore } from './i18n'
 
 import AppLayout from './layouts/AppLayout'
 import SupervisorStudio from './pages/SupervisorStudio'
@@ -14,8 +17,9 @@ import OntologyStudio from './pages/OntologyStudio'
 import RagPlayground from './pages/RagPlayground'
 
 export default function App() {
+  const locale = useLocaleStore((s) => s.locale)
   return (
-    <ConfigProvider locale={zhCN}>
+    <ConfigProvider locale={locale === 'zh' ? zhCN : enUS}>
       <AntApp>
         <BrowserRouter>
           <Routes>
