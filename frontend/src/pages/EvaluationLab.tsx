@@ -1,7 +1,7 @@
 /**
  * Evaluation Lab（独立评估工作台）
  *
- * 数据集（创建 / 合成 / 删除）→ 运行实验（RAG 三模式对照）→ 结果详情（含归因与人工复核）→ 实验对比
+ * 数据集（创建 / 合成 / 删除）→ {t('eval.run')}（RAG 三模式对照）→ 结果详情（含归因与人工复核）→ 实验对比
  */
 
 import { CheckOutlined, CloseOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons'
@@ -29,6 +29,10 @@ import { App as AntApp } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 
 import { evalApi, evalVersionApi, errorText, providerApi } from '../api/client'
+import { useT } from '../i18n'
+import { useLocaleStore } from '../i18n/locale'
+import { zh as zhDict } from '../i18n/zh'
+import { en as enDict } from '../i18n/en'
 import type {
   CaseResult,
   CompareResult,
@@ -41,22 +45,30 @@ import type {
   EvaluationStatus,
 } from '../types'
 
-const statusLabels = {
-  passed: '通过', failed: '失败', partial: '部分评估', skipped: '跳过', error: '错误',
+const statusLabelsZh = { passed: '通过', failed: '失败', partial: '部分评估', skipped: '跳过', error: '错误' }
+const statusLabelsEn = { passed: 'passed', failed: 'failed', partial: 'partial', skipped: 'skipped', error: 'error' }
+
+
+// 模块级 helper 用 tr：直接查字典（zustand 组件外读 locale），与组件内 useT 同语义
+function tr(key: string, params?: Record<string, string | number>) {
+  const locale = useLocaleStore.getState().locale
+  const text = ((locale === 'en' ? enDict : zhDict) as Record<string, string>)[key] ?? (zhDict as Record<string, string>)[key] ?? key
+  if (!params) return text as string
+  return (text as string).replace(/\{(\w+)\}/g, (_, n) => String(params[n] ?? `{${n}}`))
 }
 
 function percent(value?: number | null) {
-  return value == null ? '不可用' : (value * 100).toFixed(1) + '%'
+  return value == null ? tr('eval.na') : (value * 100).toFixed(1) + '%'
 }
 
 function rates(row: EvaluationRates & { pass_rate: number }) {
-  if (row.protocol !== 'v3' || !row.status_counts) return <Tag>旧口径 {percent(row.pass_rate)}</Tag>
+  if (row.protocol !== 'v3' || !row.status_counts) return <Tag>{tr('eval.legacyRate')} {percent(row.pass_rate)}</Tag>
   const counts = row.status_counts
   return (
     <div>
-      <strong>有效通过率 {percent(row.valid_pass_rate)}</strong> · 覆盖率 {percent(row.eval_coverage)}
+      <strong>{tr('eval.validPassRate')} {percent(row.valid_pass_rate)}</strong> · {tr('eval.coverage')} {percent(row.eval_coverage)}
       <div><Typography.Text type="secondary">
-        {(Object.keys(statusLabels) as EvaluationStatus[]).map(key => statusLabels[key] + ' ' + counts[key]).join(' · ')}
+        {(Object.keys(statusLabelsZh) as EvaluationStatus[]).map(key => (useLocaleStore.getState().locale === 'en' ? statusLabelsEn : statusLabelsZh)[key] + ' ' + counts[key]).join(' · ')}
       </Typography.Text></div>
     </div>
   )
@@ -65,11 +77,11 @@ function rates(row: EvaluationRates & { pass_rate: number }) {
 function verdict(row: CaseResult) {
   const state = row.status ?? (row.passed ? 'passed' : 'failed')
   const reason = row.error || row.scores.filter(s => s.passed == null).map(s =>
-    [s.evaluator, s.detail.error ?? s.detail.skipped ?? s.detail.status ?? '未评分'].join(' ')
+    [s.evaluator, s.detail.error ?? s.detail.skipped ?? s.detail.status ?? tr('eval.unscored')].join(' ')
   ).join(' · ')
   return <div>
     <Tag color={state === 'passed' ? 'green' : state === 'failed' || state === 'error' ? 'red' : 'orange'}>
-      {statusLabels[state]}
+      {(useLocaleStore.getState().locale === 'en' ? statusLabelsEn : statusLabelsZh)[state]}
     </Tag>
     {reason && <div>{reason}</div>}
   </div>
@@ -87,6 +99,7 @@ const ATTR_COLORS: Record<string, string> = {
 }
 
 export default function EvaluationLab() {
+  const { t } = useT()
   const { message } = AntApp.useApp()
   const [error, setError] = useState<string | null>(null)
   const [datasets, setDatasets] = useState<EvalDataset[]>([])
@@ -198,7 +211,7 @@ export default function EvaluationLab() {
       if (!editing) return
       const cases = JSON.parse(editText)
       await evalVersionApi.newVersion(editing.dataset_id, { cases })
-      message.success('已保存为新版本（旧版本与实验结果不受影响）')
+      message.success(t('eval.savedAsVersion'))
       setEditing(null)
       await load()
     })
@@ -221,7 +234,7 @@ export default function EvaluationLab() {
             })
           }
         >
-          新建示例数据集
+          {t('eval.newSample')}
         </Button>
         <Button
           icon={<RobotOutlined />}
@@ -231,7 +244,7 @@ export default function EvaluationLab() {
             await load()
           })}
         >
-          从知识库合成
+          {t('eval.synthesize')}
         </Button>
         <Typography.Text type="secondary">
           合成集从当前 RAG 索引生成：每个 chunk 抽关键词为 query、期望命中该 chunk。它是链路冒烟集，不是能力评测集。
@@ -243,24 +256,24 @@ export default function EvaluationLab() {
         pagination={false}
         dataSource={datasets}
         columns={[
-          { title: '数据集', dataIndex: 'dataset_id', render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
-          { title: '名称', dataIndex: 'name' },
-          { title: '类型', dataIndex: 'kind', width: 90, render: (k: string) => <Tag>{k}</Tag> },
-          { title: 'Case 数', dataIndex: 'case_count', width: 80 },
+          { title: t('eval.col.dataset'), dataIndex: 'dataset_id', render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
+          { title: t('eval.col.name'), dataIndex: 'name' },
+          { title: t('kh.col.type'), dataIndex: 'kind', width: 90, render: (k: string) => <Tag>{k}</Tag> },
+          { title: t('eval.col.cases'), dataIndex: 'case_count', width: 80 },
           {
-            title: '操作',
+            title: t('kh.col.actions'),
             width: 180,
             render: (_: unknown, r: EvalDataset) => (
               <Space size={4}>
-                <Button size="small" type="link" onClick={() => openCaseEditor(r)}>编辑案例</Button>
-                <Popconfirm title="删除该数据集？" onConfirm={() => wrap(async () => { await evalApi.deleteDataset(r.dataset_id); await load() })}>
-                  <Button size="small" danger type="link">删除</Button>
+                <Button size="small" type="link" onClick={() => openCaseEditor(r)}>{t('eval.editCases')}</Button>
+                <Popconfirm title={t('eval.deleteDatasetConfirm')} onConfirm={() => wrap(async () => { await evalApi.deleteDataset(r.dataset_id); await load() })}>
+                  <Button size="small" danger type="link">{t('common.delete')}</Button>
                 </Popconfirm>
               </Space>
             ),
           },
         ]}
-        locale={{ emptyText: <Empty description="先合成或新建数据集" /> }}
+        locale={{ emptyText: <Empty description="Synthesize or create a dataset first" /> }}
       />
     </Space>
   )
@@ -269,20 +282,20 @@ export default function EvaluationLab() {
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Space wrap>
         <Select
-          placeholder="选择数据集"
+          placeholder={t('eval.pickDataset')}
           style={{ width: 220 }}
           value={runDataset}
           onChange={setRunDataset}
           options={datasets.map((d) => ({ value: d.dataset_id, label: `${d.name} (${d.case_count ?? d.cases?.length ?? '?'} cases)` }))}
         />
-        <Input placeholder="实验标签" value={runLabel} onChange={(e) => setRunLabel(e.target.value)} style={{ width: 180 }} />
+        <Input placeholder={t('eval.labelPh')} value={runLabel} onChange={(e) => setRunLabel(e.target.value)} style={{ width: 180 }} />
         <Select
           value={provider}
           onChange={(v) => setProvider(v)}
           style={{ width: 200 }}
           options={providers.map((p) => ({
             value: p.provider as 'native' | 'deepeval',
-            label: p.provider === 'native' ? 'Native（自研）' : `DeepEval${p.deepeval_version ? ` ${p.deepeval_version}` : ''}`,
+            label: p.provider === 'native' ? t('eval.nativeProvider') : `DeepEval${p.deepeval_version ? ` ${p.deepeval_version}` : ''}`,
             disabled: false,
           }))}
         />
@@ -290,7 +303,7 @@ export default function EvaluationLab() {
           <>
             <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} options={[
               { value: 'bm25', label: 'BM25' },
-              { value: 'vector', label: '向量' },
+              { value: 'vector', label: t('eval.vector') },
               { value: 'hybrid', label: 'Hybrid' },
             ]} optionType="button" />
             <span>top_k</span>
@@ -308,11 +321,11 @@ export default function EvaluationLab() {
           </Typography.Text>
         )}
         <Radio.Group value={useJudge ? 'on' : 'off'} onChange={(e) => setUseJudge(e.target.value === 'on')} options={[
-          { value: 'off', label: '仅确定性' },
-          { value: 'on', label: '+LLM 裁判' },
+          { value: 'off', label: t('eval.detOnly') },
+          { value: 'on', label: t('eval.withJudge') },
         ]} optionType="button" />
         <Button type="primary" loading={busy} disabled={!runDataset} onClick={run}>
-          运行实验
+          {t('eval.run')}
         </Button>
       </Space>
       <Table
@@ -323,38 +336,38 @@ export default function EvaluationLab() {
         rowSelection={{ selectedRowKeys: compareSel, onChange: (keys) => setCompareSel(keys as string[]), selections: true }}
         onRow={(r) => ({ onClick: () => openDetail(r.experiment_id), style: { cursor: 'pointer' } })}
         columns={[
-          { title: '实验', dataIndex: 'experiment_id', width: 140, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
-          { title: '标签', dataIndex: 'label' },
-          { title: '目标', dataIndex: 'target_type', width: 80, render: (t: string) => <Tag>{t}</Tag> },
-          { title: '评估结果', render: (_, row) => rates(row) },
-          { title: '均分', dataIndex: 'mean_score', render: (v: number, row) => row.eval_coverage === 0 ? '—' : v, width: 80 },
+          { title: t('eval.col.exp'), dataIndex: 'experiment_id', width: 140, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
+          { title: t('eval.col.label'), dataIndex: 'label' },
+          { title: t('eval.col.target'), dataIndex: 'target_type', width: 80, render: (t: string) => <Tag>{t}</Tag> },
+          { title: t('eval.col.result'), render: (_, row) => rates(row) },
+          { title: t('eval.col.mean'), dataIndex: 'mean_score', render: (v: number, row) => row.eval_coverage === 0 ? '—' : v, width: 80 },
           { title: 'Case', dataIndex: 'n_cases', width: 60 },
         ]}
-        locale={{ emptyText: <Empty description="运行一个实验后这里会出现记录" /> }}
+        locale={{ emptyText: <Empty description="Run an experiment to see records here" /> }}
       />
       <Typography.Text type="secondary">
-        可用评估器：{evaluators.map((e) => e.type).join(' · ') || '—'}
+        {t('eval.availableEvaluators')}：{evaluators.map((e) => e.type).join(' · ') || '—'}
       </Typography.Text>
       {compareSel.length >= 2 && (
         <Button type="primary" onClick={doCompare} loading={busy}>
-          对比选中 {compareSel.length} 个实验
+          {t('eval.compareSelected', { n: compareSel.length })}
         </Button>
       )}
       {compare && (
-        <Card size="small" type="inner" title={compare.best ? `同组最优 · ${compare.best}` : '仅展示结果，缺少可同组排名的有效实验'}>
+        <Card size="small" type="inner" title={compare.best ? t('eval.bestInGroup', { name: compare.best }) : t('eval.noComparable')}>
           <Table
             rowKey="experiment_id"
             size="small"
             pagination={false}
             dataSource={compare.rows}
             columns={[
-              { title: '标签', dataIndex: 'label' },
-              { title: '数据集', dataIndex: 'dataset_id' },
-              { title: '评估结果', render: (_, row) => rates(row) },
-              { title: '有效通过率差距', dataIndex: 'pass_rate_gap', render: percent },
-              { title: '均分', dataIndex: 'mean_score', render: (v: number, row) => row.eval_coverage === 0 ? '—' : v },
-              { title: 'P95 延迟', dataIndex: 'p95_ms', render: (v: number) => `${v}ms` },
-              { title: '主要归因', dataIndex: 'top_attribution', render: (a: string) => <Tag color={ATTR_COLORS[a] ?? 'default'}>{a}</Tag> },
+              { title: t('eval.col.label'), dataIndex: 'label' },
+              { title: t('eval.col.dataset'), dataIndex: 'dataset_id' },
+              { title: t('eval.col.result'), render: (_, row) => rates(row) },
+              { title: t('eval.col.gap'), dataIndex: 'pass_rate_gap', render: percent },
+              { title: t('eval.col.mean'), dataIndex: 'mean_score', render: (v: number, row) => row.eval_coverage === 0 ? '—' : v },
+              { title: t('eval.col.p95'), dataIndex: 'p95_ms', render: (v: number) => `${v}ms` },
+              { title: t('eval.col.topAttr'), dataIndex: 'top_attribution', render: (a: string) => <Tag color={ATTR_COLORS[a] ?? 'default'}>{a}</Tag> },
             ]}
           />
         </Card>
@@ -370,14 +383,14 @@ export default function EvaluationLab() {
       {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
       <Tabs
         items={[
-          { key: 'datasets', label: '数据集', children: datasetsTab },
-          { key: 'experiments', label: '实验与对比', children: runTab },
+          { key: 'datasets', label: t('eval.tab.datasets'), children: datasetsTab },
+          { key: 'experiments', label: t('eval.tab.experiments'), children: runTab },
         ]}
       />
 
       {/* ---- 实验详情抽屉（含归因与人工复核） ---- */}
       <Modal
-        title={detail ? `实验 ${detail.experiment_id}` : ''}
+        title={detail ? t('eval.expDetail', { id: detail.experiment_id }) : ''}
         open={detail != null}
         onCancel={() => setDetail(null)}
         footer={null}
@@ -387,18 +400,18 @@ export default function EvaluationLab() {
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Space size={24} wrap>
               {rates(detail.result)}
-              <Statistic title="均分" value={detail.result.eval_coverage === 0 ? '不可用' : detail.result.mean_score.toFixed(3)} />
+              <Statistic title={t('eval.col.mean')} value={detail.result.eval_coverage === 0 ? '不可用' : detail.result.mean_score.toFixed(3)} />
               <Statistic title="P95" value={detail.result.latency_p95_ms} suffix="ms" />
               {detail.result.human_reviewed != null && detail.result.human_reviewed > 0 && (
-                <Statistic title="人工复核通过率" value={((detail.result.human_pass_rate ?? 0) * 100).toFixed(0) + '%'} suffix={`(${detail.result.human_reviewed} 例)`} />
+                <Statistic title={t('eval.humanPassRate')} value={((detail.result.human_pass_rate ?? 0) * 100).toFixed(0) + '%'} suffix={`(${detail.result.human_reviewed} 例)`} />
               )}
             </Space>
             <Descriptions
               size="small"
               column={2}
               items={[
-                { key: 'pe', label: '各评估器', children: Object.entries(detail.result.per_evaluator).map(([k, v]) => `${k}=${v.toFixed(3)}`).join('  ') || '—' },
-                { key: 'ac', label: '归因分布', children: Object.entries(detail.result.attribution_counts).map(([k, v]) => `${k}×${v}`).join('  ') || '—' },
+                { key: 'pe', label: t('eval.perEvaluator'), children: Object.entries(detail.result.per_evaluator).map(([k, v]) => `${k}=${v.toFixed(3)}`).join('  ') || '—' },
+                { key: 'ac', label: t('eval.attrDist'), children: Object.entries(detail.result.attribution_counts).map(([k, v]) => `${k}×${v}`).join('  ') || '—' },
               ]}
             />
             <Table
@@ -409,30 +422,30 @@ export default function EvaluationLab() {
               columns={[
                 { title: 'Case', dataIndex: 'case_id', width: 100 },
                 {
-                  title: '机器判定',
+                  title: t('eval.machineVerdict'),
                   width: 145,
                   render: (_, row) => verdict(row),
                 },
                 {
-                  title: '人工复核',
+                  title: t('eval.humanReview'),
                   width: 150,
                   render: (_: unknown, r: CaseResult) =>
                     r.human_passed == null ? (
                       <Space size={4}>
-                        <Button size="small" icon={<CheckOutlined />} onClick={() => review(r.case_id, true)}>对</Button>
-                        <Button size="small" danger icon={<CloseOutlined />} onClick={() => review(r.case_id, false)}>错</Button>
+                        <Button size="small" icon={<CheckOutlined />} onClick={() => review(r.case_id, true)}>{t('eval.correct')}</Button>
+                        <Button size="small" danger icon={<CloseOutlined />} onClick={() => review(r.case_id, false)}>{t('eval.wrong')}</Button>
                       </Space>
                     ) : (
-                      <Tag color={r.human_passed ? 'green' : 'red'}>{r.human_passed ? '人工：对' : '人工：错'}</Tag>
+                      <Tag color={r.human_passed ? 'green' : 'red'}>{r.human_passed ? t('eval.humanYes') : t('eval.humanNo')}</Tag>
                     ),
                 },
                 {
-                  title: '归因',
+                  title: t('eval.attrDist'),
                   width: 130,
                   render: (_: unknown, r: CaseResult) =>
                     r.attribution ? <Tag color={ATTR_COLORS[r.attribution.category] ?? 'default'}>{r.attribution.category}</Tag> : '—',
                 },
-                { title: '输出', dataIndex: 'output', ellipsis: true, render: (v: unknown) => <Typography.Text code style={{ fontSize: 12 }}>{JSON.stringify(v)?.slice(0, 60)}</Typography.Text> },
+                { title: t('eval.col.output'), dataIndex: 'output', ellipsis: true, render: (v: unknown) => <Typography.Text code style={{ fontSize: 12 }}>{JSON.stringify(v)?.slice(0, 60)}</Typography.Text> },
               ]}
             />
             <Alert type="info" showIcon message="人工复核与机器判定并存：机器 pass_rate 不被覆盖，human_pass_rate 单独计算。模型裁判的 reason 在每个 case 的 scores 里，可对照复核。" />
@@ -442,16 +455,16 @@ export default function EvaluationLab() {
 
       {/* ---- 案例编辑抽屉 ---- */}
       <Drawer
-        title={editing ? `编辑案例 · ${editing.name}（保存为新版本）` : '编辑案例'}
+        title={editing ? t('eval.editingCase', { name: editing.name }) : t('eval.editCases')}
         open={editing != null}
         onClose={() => setEditing(null)}
         width={640}
         footer={
           <Space>
             <Button type="primary" loading={busy} onClick={saveCasesAsNewVersion}>
-              保存为新版本
+              {t('eval.saveAsVersion')}
             </Button>
-            <Typography.Text type="secondary">旧版本与已有实验结果不受影响</Typography.Text>
+            <Typography.Text type="secondary">{t('eval.oldVersionSafe')}</Typography.Text>
           </Space>
         }
       >

@@ -27,6 +27,7 @@ import {
 import { useCallback, useEffect, useState } from 'react'
 
 import { errorText, ragApi } from '../api/client'
+import { useT } from '../i18n'
 import type { GraphIndexInfo, RagCompareResult, RagHit, UnifiedCompareResult, UnifiedSearchResult } from '../types'
 
 const NATIVE_MODES = ['bm25', 'vector', 'hybrid']
@@ -39,6 +40,7 @@ const LIGHTRAG_MODES = [
 ]
 
 export default function RagPlayground() {
+  const { t } = useT()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [indexes, setIndexes] = useState<{ name: string; embedder: string; chunk_count: number; build_ms: number }[]>([])
@@ -123,7 +125,7 @@ export default function RagPlayground() {
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Space wrap>
         <Button icon={<ReloadOutlined />} onClick={() => wrap(build)}>
-          构建 / 加载索引
+          {t('rag.buildLoad')}
         </Button>
         <PopconfirmRebuild onConfirm={() => wrap(rebuild)} />
         <Typography.Text type="secondary">
@@ -136,19 +138,19 @@ export default function RagPlayground() {
         pagination={false}
         dataSource={indexes}
         columns={[
-          { title: '索引', dataIndex: 'name' },
+          { title: t('kh.col.index'), dataIndex: 'name' },
           { title: 'Embedder', dataIndex: 'embedder', render: (v: string) => <Tag color={v.startsWith('hashing') ? 'orange' : 'green'}>{v}</Tag> },
-          { title: 'Chunk 数', dataIndex: 'chunk_count', width: 100 },
-          { title: '构建耗时', dataIndex: 'build_ms', width: 100, render: (v: number) => `${v}ms` },
+          { title: t('rag.col.chunkCount'), dataIndex: 'chunk_count', width: 100 },
+          { title: t('kh.col.buildTime'), dataIndex: 'build_ms', width: 100, render: (v: number) => `${v}ms` },
         ]}
-        locale={{ emptyText: <Empty description="上传文档后点「构建」生成索引" /> }}
+        locale={{ emptyText: <Empty description={t('rag.emptyNative')} /> }}
       />
-      <Card size="small" type="inner" title={<Space><ApartmentOutlined />图谱索引（LightRAG）</Space>}>
+      <Card size="small" type="inner" title={<Space><ApartmentOutlined />{t('kh.graphPanel')}</Space>}>
         <Space wrap style={{ marginBottom: 12 }}>
-          <Input style={{ width: 200 }} value={graphName} onChange={(e) => setGraphName(e.target.value)} addonBefore="索引名" />
-          <Popconfirm title="重建会删除当前图谱并重新抽取（消耗 LLM 调用），继续？" onConfirm={rebuildGraph}>
+          <Input style={{ width: 200 }} value={graphName} onChange={(e) => setGraphName(e.target.value)} addonBefore={t('rag.indexName')} />
+          <Popconfirm title={t('rag.rebuildGraphConfirm')} onConfirm={rebuildGraph}>
             <Button icon={<DatabaseOutlined />} loading={busy}>
-              构建图谱
+              {t('rag.buildGraph')}
             </Button>
           </Popconfirm>
         </Space>
@@ -158,9 +160,9 @@ export default function RagPlayground() {
           pagination={false}
           dataSource={graphIndexes}
           columns={[
-            { title: '索引', dataIndex: 'name' },
+            { title: t('kh.col.index'), dataIndex: 'name' },
             {
-              title: '状态',
+              title: t('kh.col.status'),
               dataIndex: 'status',
               width: 90,
               render: (s: GraphIndexInfo['status']) => (
@@ -170,7 +172,7 @@ export default function RagPlayground() {
             { title: '代数', dataIndex: 'generation', width: 60 },
             { title: '文档', dataIndex: 'doc_count', width: 70 },
             {
-              title: '文档明细',
+              title: t('rag.col.docDetail'),
               dataIndex: 'documents',
               width: 200,
               render: (d: GraphIndexInfo['documents']) =>
@@ -200,7 +202,7 @@ export default function RagPlayground() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onPressEnter={search}
-          placeholder="输入检索问题"
+          placeholder={t('rag.queryPh')}
         />
         <Radio.Group
           value={provider}
@@ -225,26 +227,26 @@ export default function RagPlayground() {
         {provider === 'native' && (
           <>
             <Checkbox checked={rewrite} onChange={(e) => setRewrite(e.target.checked)}>
-              LLM 改写
+              {t('rag.llmRewrite')}
             </Checkbox>
             <Select value={rerankMode} onChange={setRerankMode} style={{ width: 130 }} options={[
-              { value: 'on', label: '确定性重排' },
-              { value: 'api', label: 'API 重排' },
-              { value: 'off', label: '关闭重排' },
+              { value: 'on', label: t('rag.deterministic') },
+              { value: 'api', label: t('rag.apiRerank') },
+              { value: 'off', label: t('rag.noRerank') },
             ]} />
           </>
         )}
         <Button type="primary" icon={<SearchOutlined />} loading={busy} onClick={search}>
-          检索
+          {t('rag.search')}
         </Button>
       </Space>
       {unified && (
         <>
           <Space size={24} wrap>
-            <Statistic title="引擎" value={unified.provider} />
-            <Statistic title="模式" value={unified.mode} />
-            <Statistic title="命中" value={unified.hits.length} />
-            <Statistic title="耗时" value={`${unified.latency_ms}ms`} />
+            <Statistic title={t('rag.engine')} value={unified.provider} />
+            <Statistic title={t('rag.mode')} value={unified.mode} />
+            <Statistic title={t('rag.hits')} value={unified.hits.length} />
+            <Statistic title={t('rag.latency')} value={`${unified.latency_ms}ms`} />
           </Space>
           {unified.warnings.length > 0 && (
             <Alert type="warning" showIcon message={unified.warnings.join('；')} />
@@ -256,7 +258,7 @@ export default function RagPlayground() {
             dataSource={unified.hits}
             columns={[
               { title: '#', width: 40, render: (_: unknown, __: unknown, i: number) => i + 1 },
-              { title: '来源', dataIndex: 'source', width: 180, render: (v: string | null) => v ?? '—' },
+              { title: t('rag.col.source'), dataIndex: 'source', width: 180, render: (v: string | null) => v ?? '—' },
               ...(unified.provider === 'native'
                 ? ([
                     { title: 'chunk_id', dataIndex: 'chunk_id', width: 80 },
@@ -267,7 +269,7 @@ export default function RagPlayground() {
                       render: (v: number | null) => (v != null ? v.toFixed(4) : '—'),
                     },
                     {
-                      title: '各路原始分',
+                      title: t('rag.col.rawScores'),
                       dataIndex: 'rank_scores',
                       width: 180,
                       render: (rs: Record<string, number>) =>
@@ -276,17 +278,17 @@ export default function RagPlayground() {
                   ] as const)
                 : [
                     {
-                      title: '引用',
+                      title: t('rag.col.ref'),
                       dataIndex: 'reference_id',
                       width: 70,
                       render: (v: string | null) => v ?? '—',
                     },
                   ]),
-              { title: '内容', dataIndex: 'content', ellipsis: true },
+              { title: t('rag.col.content'), dataIndex: 'content', ellipsis: true },
             ]}
           />
           {unified.entities && unified.entities.length > 0 && (
-            <Card size="small" type="inner" title={`实体（${unified.entities.length}）`}>
+            <Card size="small" type="inner" title={t('rag.entities', { n: unified.entities.length })}>
               <Space wrap>
                 {unified.entities.map((e, i) => (
                   <Tag key={i} color="blue">
@@ -298,24 +300,24 @@ export default function RagPlayground() {
             </Card>
           )}
           {unified.relations && unified.relations.length > 0 && (
-            <Card size="small" type="inner" title={`关系（${unified.relations.length}）`}>
+            <Card size="small" type="inner" title={t('rag.relations', { n: unified.relations.length })}>
               <Table
                 rowKey={(_, i) => String(i)}
                 size="small"
                 pagination={false}
                 dataSource={unified.relations}
                 columns={[
-                  { title: '源', dataIndex: 'src_id', width: 140 },
+                  { title: t('rag.col.src'), dataIndex: 'src_id', width: 140 },
                   { title: '→', width: 30, render: () => '→' },
-                  { title: '目标', dataIndex: 'tgt_id', width: 140 },
-                  { title: '关键词', dataIndex: 'keywords', width: 160 },
-                  { title: '描述', dataIndex: 'description', ellipsis: true },
+                  { title: t('rag.col.tgt'), dataIndex: 'tgt_id', width: 140 },
+                  { title: t('rag.col.keywords'), dataIndex: 'keywords', width: 160 },
+                  { title: t('rag.col.desc'), dataIndex: 'description', ellipsis: true },
                 ]}
               />
             </Card>
           )}
           {unified.context && (
-            <Card size="small" type="inner" title="上下文（Agent 将收到的证据文本）">
+            <Card size="small" type="inner" title={t('rag.contextTitle')}>
               <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 12, maxHeight: 240, overflow: 'auto' }}>
                 {unified.context}
               </Typography.Paragraph>
@@ -334,12 +336,12 @@ export default function RagPlayground() {
   const compareTab = (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Space wrap>
-        <Input style={{ width: 420 }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="同一查询跑三模式" />
+        <Input style={{ width: 420 }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('rag.comparePh')} />
         <Button onClick={doCompare} loading={busy} disabled={!query}>
-          三模式对照
+          {t('rag.compare3')}
         </Button>
         <Button type="primary" onClick={doUnifiedCompare} loading={busy} disabled={!query}>
-          八方案对照（含 LightRAG）
+          {t('rag.compare8')}
         </Button>
       </Space>
       {compare && (
@@ -350,16 +352,16 @@ export default function RagPlayground() {
             pagination={false}
             dataSource={Object.entries(compare.results).map(([m, v]) => ({ mode: m, hits: v.hits }))}
             columns={[
-              { title: '模式', dataIndex: 'mode', render: (m: string) => <Tag color={m === 'hybrid' ? 'blue' : 'default'}>{m}</Tag> },
-              { title: '命中', dataIndex: 'hits', render: (hits: RagHit[]) => hits.length },
+              { title: t('rag.mode'), dataIndex: 'mode', render: (m: string) => <Tag color={m === 'hybrid' ? 'blue' : 'default'}>{m}</Tag> },
+              { title: t('rag.hits'), dataIndex: 'hits', render: (hits: RagHit[]) => hits.length },
               {
-                title: 'Top 命中',
+                title: t('rag.topHits'),
                 dataIndex: 'hits',
                 render: (hits: RagHit[]) => hits.map((h) => <Tag key={h.chunk_id}>{h.chunk_id}</Tag>),
               },
             ]}
           />
-          <Card size="small" title="重叠度">
+          <Card size="small" title={t('rag.overlap')}>
             {Object.entries(compare.overlap).map(([k, v]) => (
               <Tag key={k}>
                 {k}: {v as number}
@@ -376,7 +378,7 @@ export default function RagPlayground() {
           dataSource={Object.entries(unifiedCompare.results)}
           columns={[
             {
-              title: '方案',
+              title: t('rag.col.plan'),
               render: (_, [k]) => {
                 const [p, m] = k.split(':')
                 return (
@@ -388,7 +390,7 @@ export default function RagPlayground() {
               },
             },
             {
-              title: '状态',
+              title: t('kh.col.status'),
               render: (_, [, v]) =>
                 v.warnings.length > 0 ? (
                   <Typography.Text type="warning" style={{ fontSize: 12 }}>
@@ -398,10 +400,10 @@ export default function RagPlayground() {
                   <Tag color="green">ok</Tag>
                 ),
             },
-            { title: '命中数', render: (_, [, v]) => v.hits.length, width: 80 },
-            { title: '耗时', render: (_, [, v]) => `${v.latency_ms}ms`, width: 90 },
+            { title: t('rag.col.hitCount'), render: (_, [, v]) => v.hits.length, width: 80 },
+            { title: t('rag.latency'), render: (_, [, v]) => `${v.latency_ms}ms`, width: 90 },
             {
-              title: 'Top 内容摘要',
+              title: t('rag.topSummary'),
               render: (_, [, v]) =>
                 v.hits.slice(0, 2).map((h, i) => (
                   <Typography.Text key={i} style={{ fontSize: 12, display: 'block' }} ellipsis>
@@ -413,7 +415,7 @@ export default function RagPlayground() {
         />
       )}
       {unifiedCompare && (
-        <Card size="small" title="Native 重叠度">
+        <Card size="small" title={t('rag.nativeOverlap')}>
           {Object.entries(unifiedCompare.native_overlap).map(([k, v]) => (
             <Tag key={k}>
               {k}: {v}
@@ -437,9 +439,9 @@ export default function RagPlayground() {
       {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
       <Tabs
         items={[
-          { key: 'index', label: '索引管理', children: indexTab },
-          { key: 'search', label: '检索测试', children: searchTab },
-          { key: 'compare', label: '模式对照', children: compareTab },
+          { key: 'index', label: t('rag.tab.index'), children: indexTab },
+          { key: 'search', label: t('rag.tab.search'), children: searchTab },
+          { key: 'compare', label: t('rag.tab.compare'), children: compareTab },
         ]}
       />
     </Space>
@@ -447,10 +449,11 @@ export default function RagPlayground() {
 }
 
 function PopconfirmRebuild({ onConfirm }: { onConfirm: () => void }) {
+  const { t } = useT()
   return (
-    <Popconfirm title="强制重建会清掉当前索引并重算全部向量，继续？" onConfirm={onConfirm}>
+    <Popconfirm title={t('rag.rebuildConfirm')} onConfirm={onConfirm}>
       <Button icon={<DatabaseOutlined />} danger>
-        强制重建
+        {t('rag.forceRebuild')}
       </Button>
     </Popconfirm>
   )
