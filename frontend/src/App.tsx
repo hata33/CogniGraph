@@ -7,6 +7,7 @@ import SupervisorStudio from './pages/SupervisorStudio'
 import Dashboard from './pages/Dashboard'
 import AgentDebugger from './pages/AgentDebugger'
 import EvaluationLab from './pages/EvaluationLab'
+import RiskReview from './pages/RiskReview'
 import KnowledgeHub from './pages/KnowledgeHub'
 import ModelPlayground from './pages/ModelPlayground'
 import OntologyStudio from './pages/OntologyStudio'
@@ -25,6 +26,7 @@ export default function App() {
               <Route path="supervisor" element={<SupervisorStudio />} />
               <Route path="debugger" element={<AgentDebugger />} />
               <Route path="eval" element={<EvaluationLab />} />
+              <Route path="risk" element={<RiskReview />} />
               <Route path="ontology" element={<OntologyStudio />} />
               <Route path="rag" element={<RagPlayground />} />
             </Route>

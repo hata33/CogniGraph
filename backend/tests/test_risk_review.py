@@ -159,3 +159,41 @@ def test_exposure_api(client, db, risk):
     impacts = {p["node"]["name"]: p["impact"] for p in d["paths"]}
     assert impacts.get("晨曦精密制造有限公司") == "direct"
     assert impacts.get("晨曦新能源有限公司") == "indirect"
+
+
+# ---------- 审计与传导说明 API（V0.9.2 深化） ----------
+
+
+def test_audit_api_roundtrip(client, db, risk):
+    """POST /api/risk/audit 生成批次 → GET 按 batch_id 查询，四态如实。"""
+
+    vid, _ = risk
+    resp = client.post("/api/risk/audit", json={"version_id": vid, "label": "2026Q3"})
+    assert resp.status_code == 200
+    batch = resp.json()
+    assert batch["n_evaluations"] == 18
+    resp2 = client.get("/api/risk/audit", params={"batch_id": batch["batch_id"]})
+    assert resp2.status_code == 200
+    body = resp2.json()
+    assert body["n"] == 18
+    hit = next(r for r in body["evaluations"] if r["status"] == "hit")
+    assert hit["rule_snapshot"]["when"]
+
+
+def test_exposure_explain_api(client, db, risk):
+    """POST /api/risk/exposure/explain 业务语言传导说明：直接担保人带 GR 编号。"""
+    vid, idx = risk
+    yunling = idx["instances"]["云岭新材料有限公司"]
+    resp = client.post(
+        "/api/risk/exposure/explain", json={"version_id": vid, "instance_id": yunling.id}
+    )
+    assert resp.status_code == 200
+    d = resp.json()
+    assert d["root"] == "云岭新材料有限公司"
+    direct = [s for s in d["statements"] if s["impact"] == "direct"]
+    assert any("GR-002" in s["text"] and "3,500" in s["text"] for s in direct)
+
+
+def test_audit_missing_version_404(client, db):
+    resp = client.post("/api/risk/audit", json={"version_id": 99999})
+    assert resp.status_code == 404

@@ -261,6 +261,74 @@ export const ragApi = {
     ),
 }
 
+// ---- 风险评审（PRD 首期业务场景） ----
+
+export interface RiskReviewRow {
+  name: string
+  level: 'HIGH' | 'MEDIUM' | 'INFO' | 'REVIEW_REQUIRED'
+  period: string | null
+  rule_hits: {
+    code: string
+    name: string
+    level: string
+    message: string | null
+    matched: string[]
+    facts_used: Record<string, unknown>
+    then: { basis?: string; action?: string; deadline_workdays?: number }
+  }[]
+  evidence: { source_text: string; extraction_method: string }[]
+  suggested_actions: {
+    action: string | null
+    deadline_workdays: number | null
+    basis: string | null
+    note: string
+  }[]
+  missing_attrs: string[]
+  guarantee_exposure: { relation: string; direction: string; counterparty: string; evidence: unknown }[]
+}
+
+export interface AuditEvaluation {
+  batch_id: string
+  version_id: number
+  instance_name: string
+  rule_code: string
+  status: 'hit' | 'not_hit' | 'missing_data' | 'error'
+  facts_used: Record<string, unknown>
+  missing_attrs: string[]
+  rule_snapshot: { when: Record<string, unknown>; then: Record<string, unknown> }
+  label: string | null
+  created_at: string | null
+}
+
+export const riskApi = {
+  review: (versionId: number) =>
+    request<{
+      version_id: number
+      version_label: string
+      n_enterprises: number
+      level_counts: Record<string, number>
+      enterprises: RiskReviewRow[]
+      disclaimer: string
+    }>(`/api/risk/review/${versionId}`),
+  exposureExplain: (versionId: number, instanceId: number) =>
+    request<{
+      root: string | null
+      statements: { impact: 'direct' | 'indirect'; counterparty: string; chain: string; text: string; evidence: { record: string | null; amount: string | null } }[]
+      summary: string
+    }>('/api/risk/exposure/explain', json({ version_id: versionId, instance_id: instanceId })),
+  runAudit: (versionId: number, label?: string) =>
+    request<{ batch_id: string; n_evaluations: number; counts: Record<string, number> }>(
+      '/api/risk/audit',
+      json({ version_id: versionId, label }),
+    ),
+  queryAudit: (params: { batch_id?: string; version_id?: number }) => {
+    const q = new URLSearchParams()
+    if (params.batch_id) q.set('batch_id', params.batch_id)
+    if (params.version_id) q.set('version_id', String(params.version_id))
+    return request<{ n: number; evaluations: AuditEvaluation[] }>(`/api/risk/audit?${q.toString()}`)
+  },
+}
+
 // ---- 评估框架 Provider（V0.8） ----
 
 export const providerApi = {
