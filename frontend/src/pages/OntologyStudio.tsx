@@ -38,6 +38,7 @@ import {
 import { useCallback, useEffect, useState } from 'react'
 
 import { api, ontologyApi, errorText } from '../api/client'
+import { useT } from '../i18n'
 import type {
   ConceptDetail,
   CapabilityDetail,
@@ -60,6 +61,7 @@ const KIND_COLOR: Record<string, string> = {
 }
 
 export default function OntologyStudio() {
+  const { t } = useT()
   const [error, setError] = useState<string | null>(null)
   const [issues, setIssues] = useState<ValidationIssue[] | null>(null)
   const [ontologies, setOntologies] = useState<OntologyInfo[]>([])
@@ -221,7 +223,7 @@ export default function OntologyStudio() {
         when = JSON.parse(v.when)
         then = JSON.parse(v.then)
       } catch {
-        setError('when / then 必须是合法 JSON')
+        setError(t('ont.whenThenJsonError'))
         return
       }
       await ontologyApi.createRule(versionId, { slug: v.slug, code: v.code, name: v.name, when, then })
@@ -255,7 +257,7 @@ export default function OntologyStudio() {
     wrap(async () => {
       const nonDraft = publishedVersions[0]
       if (!versionId || !nonDraft || nonDraft.id === versionId) {
-        setError('需要一个 published/archived 版本与当前版本比较')
+        setError(t('ont.needPublishedError'))
         return
       }
       const d = await ontologyApi.diff(nonDraft.id, versionId)
@@ -272,9 +274,9 @@ export default function OntologyStudio() {
           <Tag color={KIND_COLOR[c.kind] ?? 'default'}>{c.kind}</Tag>
           <Typography.Text strong>{c.name}</Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.slug}</Typography.Text>
-          {c.attributes.length > 0 && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.attributes.length} 属性</Typography.Text>}
+          {c.attributes.length > 0 && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.attributes.length} {t('ont.col.attributes')}性</Typography.Text>}
           {isDraft && (
-            <Popconfirm title="删除概念及其属性？" onConfirm={() => deleteConcept(c.id)}>
+            <Popconfirm title={t('ont.deleteConceptConfirm')} onConfirm={() => deleteConcept(c.id)}>
               <Button size="small" type="link" danger icon={<DeleteOutlined />} />
             </Popconfirm>
           )}
@@ -311,26 +313,26 @@ export default function OntologyStudio() {
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Space wrap>
         <Button icon={<PlusOutlined />} disabled={!isDraft || !current} onClick={derive}>
-          从 published 派生新 draft
+          {t('ont.derive')}
         </Button>
         <Button icon={<SafetyCertificateOutlined />} onClick={validate}>
-          结构校验
+          {t('ont.validate')}
         </Button>
         <Button type="primary" disabled={!isDraft} onClick={publish}>
-          发布当前版本
+          {t('ont.publish')}
         </Button>
         <Button icon={<DiffOutlined />} onClick={doDiff} disabled={publishedVersions.length === 0}>
-          与已发布版 Diff
+          {t('ont.diff')}
         </Button>
         <Typography.Text type="secondary">
-          当前：{currentVersion ? `${currentVersion.version_label} (${currentVersion.status})` : '—'}
+          {t('ont.current')}：{currentVersion ? `${currentVersion.version_label} (${currentVersion.status})` : '—'}
         </Typography.Text>
       </Space>
       {issues && (
         <Alert
           type={issues.length === 0 ? 'success' : 'error'}
           showIcon
-          message={issues.length === 0 ? '结构校验通过，可以发布' : `校验失败：${issues.length} 个问题（发布会被拒绝）`}
+          message={issues.length === 0 ? t('ont.validateOk') : t('ont.validateFail', { n: issues.length })}
           description={
             issues.length > 0 && (
               <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
@@ -347,18 +349,18 @@ export default function OntologyStudio() {
         />
       )}
       {diff && (
-        <Card size="small" title="版本 Diff（按 slug）">
+        <Card size="small" title={t('ont.diffTitle')}>
           {Object.entries(diff.added).map(([k, v]) =>
             v.length ? (
               <div key={`a${k}`}>
-                <Tag color="green">新增 {k}</Tag> {v.join(', ')}
+                <Tag color="green">{t('ont.added')} {k}</Tag> {v.join(', ')}
               </div>
             ) : null,
           )}
           {Object.entries(diff.removed).map(([k, v]) =>
             v.length ? (
               <div key={`r${k}`}>
-                <Tag color="red">移除 {k}</Tag> {v.join(', ')}
+                <Tag color="red">{t('ont.removed')} {k}</Tag> {v.join(', ')}
               </div>
             ) : null,
           )}
@@ -371,15 +373,15 @@ export default function OntologyStudio() {
         dataSource={versions}
         onRow={(v) => ({ onClick: () => setVersionId(v.id), style: { cursor: 'pointer' } })}
         columns={[
-          { title: '版本', dataIndex: 'version_label', width: 90 },
+          { title: t('ont.col.version'), dataIndex: 'version_label', width: 90 },
           {
-            title: '状态',
+            title: t('kh.col.status'),
             dataIndex: 'status',
             width: 110,
             render: (s: string) => <Tag color={s === 'draft' ? 'blue' : s === 'published' ? 'green' : 'default'}>{s}</Tag>,
           },
           {
-            title: '元素数',
+            title: t('ont.col.elements'),
             render: (_: unknown, v: OntologyVersion) =>
               v.counts ? `概念 ${v.counts.concepts} · 关系 ${v.counts.relations} · 规则 ${v.counts.rules} · 能力 ${v.counts.capabilities}` : '—',
           },
@@ -392,26 +394,26 @@ export default function OntologyStudio() {
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       {isDraft ? (
         <Form form={conceptForm} layout="inline">
-          <Form.Item name="slug" rules={[{ required: true, message: '必填' }]}>
-            <Input placeholder="slug（如 Enterprise）" style={{ width: 180 }} />
+          <Form.Item name="slug" rules={[{ required: true, message: t('common.required') }]}>
+            <Input placeholder={t('ont.slugPh')} style={{ width: 180 }} />
           </Form.Item>
-          <Form.Item name="name" rules={[{ required: true, message: '必填' }]}>
-            <Input placeholder="名称（如 投资企业）" style={{ width: 160 }} />
+          <Form.Item name="name" rules={[{ required: true, message: t('common.required') }]}>
+            <Input placeholder={t('ont.namePh')} style={{ width: 160 }} />
           </Form.Item>
           <Form.Item name="kind" initialValue="entity">
             <Select style={{ width: 130 }} options={['entity', 'event', 'metric', 'document', 'role', 'rule_concept'].map((k) => ({ value: k, label: k }))} />
           </Form.Item>
           <Button type="primary" icon={<PlusOutlined />} loading={busy} onClick={addConcept}>
-            添加概念
+            {t('ont.addConcept')}
           </Button>
         </Form>
       ) : (
-        <Alert type="info" showIcon message="published 版本只读；派生新 draft 后才能编辑。" />
+        <Alert type="info" showIcon message={t('ont.readonly')} />
       )}
       {conceptTreeData.length ? (
         <Tree treeData={conceptTreeData} blockNode defaultExpandAll selectable={false} showLine />
       ) : (
-        <Empty description="没有概念" />
+        <Empty description={t('ont.noConcepts')} />
       )}
     </Space>
   )
@@ -424,19 +426,19 @@ export default function OntologyStudio() {
             <Input placeholder="slug" style={{ width: 140 }} />
           </Form.Item>
           <Form.Item name="name" rules={[{ required: true }]}>
-            <Input placeholder="名称" style={{ width: 120 }} />
+            <Input placeholder={t('eval.col.name')} style={{ width: 120 }} />
           </Form.Item>
           <Form.Item name="kind" initialValue="generic">
             <Select style={{ width: 170 }} options={['generic', 'ownership', 'compositional', 'temporal', 'causal_hypothesis', 'dependency'].map((k) => ({ value: k, label: k }))} />
           </Form.Item>
           <Form.Item name="domain_id">
-            <Select placeholder="起点概念" style={{ width: 150 }} allowClear options={(detail?.concepts ?? []).map((c: ConceptDetail) => ({ value: c.id, label: c.name }))} />
+            <Select placeholder={t('ont.domainConcept')} style={{ width: 150 }} allowClear options={(detail?.concepts ?? []).map((c: ConceptDetail) => ({ value: c.id, label: c.name }))} />
           </Form.Item>
           <Form.Item name="range_id">
-            <Select placeholder="终点概念" style={{ width: 150 }} allowClear options={(detail?.concepts ?? []).map((c: ConceptDetail) => ({ value: c.id, label: c.name }))} />
+            <Select placeholder={t('ont.rangeConcept')} style={{ width: 150 }} allowClear options={(detail?.concepts ?? []).map((c: ConceptDetail) => ({ value: c.id, label: c.name }))} />
           </Form.Item>
           <Button type="primary" icon={<PlusOutlined />} loading={busy} onClick={addRelation}>
-            添加关系
+            {t('ont.addRelation')}
           </Button>
         </Form>
       )}
@@ -447,9 +449,9 @@ export default function OntologyStudio() {
         dataSource={detail?.relations ?? []}
         columns={[
           { title: 'slug', dataIndex: 'slug', width: 140 },
-          { title: '名称', dataIndex: 'name' },
+          { title: t('eval.col.name'), dataIndex: 'name' },
           {
-            title: '类型',
+            title: t('kh.col.type'),
             dataIndex: 'kind',
             width: 150,
             render: (k: string) => <Tag color={k === 'causal_hypothesis' ? 'orange' : 'blue'}>{k}</Tag>,
@@ -463,9 +465,9 @@ export default function OntologyStudio() {
               return `${d} → ${rg}`
             },
           },
-          { title: '置信度', dataIndex: 'confidence', width: 80, render: (v: number | null) => v?.toFixed(2) ?? '—' },
+          { title: t('ont.col.confidence'), dataIndex: 'confidence', width: 80, render: (v: number | null) => v?.toFixed(2) ?? '—' },
         ]}
-        locale={{ emptyText: <Empty description="没有关系" /> }}
+        locale={{ emptyText: <Empty description={t('ont.noRelations')} /> }}
       />
     </Space>
   )
@@ -478,19 +480,19 @@ export default function OntologyStudio() {
             <Input placeholder="slug" style={{ width: 130 }} />
           </Form.Item>
           <Form.Item name="code" rules={[{ required: true }]}>
-            <Input placeholder="code（如 RISK_001）" style={{ width: 140 }} />
+            <Input placeholder={t('ont.codePh')} style={{ width: 140 }} />
           </Form.Item>
           <Form.Item name="name" rules={[{ required: true }]}>
-            <Input placeholder="规则名" style={{ width: 130 }} />
+            <Input placeholder={t('ont.ruleNamePh')} style={{ width: 130 }} />
           </Form.Item>
-          <Form.Item name="when" rules={[{ required: true, message: 'JSON 条件树' }]} initialValue={JSON.stringify({ attr: 'debt_ratio', op: '>', value: 0.75 })}>
+          <Form.Item name="when" rules={[{ required: true, message: t('ont.jsonRequired') }]} initialValue={JSON.stringify({ attr: 'debt_ratio', op: '>', value: 0.75 })}>
             <Input placeholder='when JSON，如 {"attr":"debt_ratio","op":">","value":0.75}' style={{ width: 260 }} />
           </Form.Item>
           <Form.Item name="then" rules={[{ required: true }]} initialValue={JSON.stringify({ level: 'HIGH', action: 'CREATE_WARNING' })}>
             <Input placeholder='then JSON，如 {"level":"HIGH"}' style={{ width: 220 }} />
           </Form.Item>
           <Button type="primary" icon={<PlusOutlined />} loading={busy} onClick={addRule}>
-            添加规则
+            {t('ont.addRule')}
           </Button>
         </Form>
       )}
@@ -501,14 +503,14 @@ export default function OntologyStudio() {
         dataSource={detail?.rules ?? []}
         columns={[
           { title: 'code', dataIndex: 'code', width: 140, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
-          { title: '名称', dataIndex: 'name', width: 150 },
+          { title: t('eval.col.name'), dataIndex: 'name', width: 150 },
           {
-            title: '条件（when）',
+            title: t('ont.col.when'),
             dataIndex: 'when',
             render: (w: Record<string, unknown>) => <Typography.Text style={{ fontSize: 12 }}>{JSON.stringify(w)}</Typography.Text>,
           },
           {
-            title: '结果（then）',
+            title: t('ont.col.then'),
             dataIndex: 'then',
             width: 220,
             render: (t: Record<string, unknown>) =>
@@ -519,7 +521,7 @@ export default function OntologyStudio() {
               )),
           },
         ]}
-        locale={{ emptyText: <Empty description="没有规则" /> }}
+        locale={{ emptyText: <Empty description={t('ont.noRules')} /> }}
       />
     </Space>
   )
@@ -532,9 +534,9 @@ export default function OntologyStudio() {
       dataSource={detail?.capabilities ?? []}
       columns={[
         { title: 'slug', dataIndex: 'slug', width: 160 },
-        { title: '名称', dataIndex: 'name' },
+        { title: t('eval.col.name'), dataIndex: 'name' },
         {
-          title: '步骤',
+          title: t('ont.col.steps'),
           dataIndex: 'steps',
           render: (steps: CapabilityDetail['steps']) =>
             steps.map((s, i) => (
@@ -544,7 +546,7 @@ export default function OntologyStudio() {
             )),
         },
       ]}
-      locale={{ emptyText: <Empty description="没有能力（Capability 在阶段 4 由 Agent 复用）" /> }}
+      locale={{ emptyText: <Empty description="No capabilities yet (reused by Agents in phase 4)" /> }}
     />
   )
 
@@ -552,10 +554,10 @@ export default function OntologyStudio() {
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Space>
         <Button icon={<ReloadOutlined />} onClick={() => wrap(loadEvidence)}>
-          刷新待审核
+          {t('ont.refreshPending')}
         </Button>
         <Typography.Text type="secondary">
-          AI 抽取的候选都挂证据；接受后证据与候选对象关联，拒绝则标记——这是「AI 产候选、人审核」的入口。
+          AI 抽取的候选都挂证据；{t('ont.accept')}后证据与候选对象关联，{t('ont.reject')}则标记——这是「AI 产候选、人审核」的入口。
         </Typography.Text>
       </Space>
       <Table
@@ -565,26 +567,26 @@ export default function OntologyStudio() {
         dataSource={evidence}
         columns={[
           { title: 'ID', dataIndex: 'id', width: 60 },
-          { title: '原文', dataIndex: 'source_text', ellipsis: true },
-          { title: '来源', dataIndex: 'extraction_method', width: 100, render: (m: string) => <Tag>{m}</Tag> },
-          { title: '页码', dataIndex: 'page_number', width: 70, render: (v: number | null) => v ?? '—' },
-          { title: '置信度', dataIndex: 'confidence', width: 80, render: (v: number | null) => v?.toFixed(2) ?? '—' },
+          { title: t('ont.col.sourceText'), dataIndex: 'source_text', ellipsis: true },
+          { title: t('rag.col.source'), dataIndex: 'extraction_method', width: 100, render: (m: string) => <Tag>{m}</Tag> },
+          { title: t('ont.col.page'), dataIndex: 'page_number', width: 70, render: (v: number | null) => v ?? '—' },
+          { title: t('ont.col.confidence'), dataIndex: 'confidence', width: 80, render: (v: number | null) => v?.toFixed(2) ?? '—' },
           {
-            title: '审核',
+            title: t('ont.col.review'),
             width: 140,
             render: (_: unknown, r: EvidenceInfo) => (
               <Space size={4}>
                 <Button size="small" type="primary" icon={<CheckOutlined />} loading={busy} onClick={() => reviewEvidence(r.id, 'accepted')}>
-                  接受
+                  {t('ont.accept')}
                 </Button>
                 <Button size="small" danger icon={<CloseOutlined />} loading={busy} onClick={() => reviewEvidence(r.id, 'rejected')}>
-                  拒绝
+                  {t('ont.reject')}
                 </Button>
               </Space>
             ),
           },
         ]}
-        locale={{ emptyText: <Empty description="没有待审核证据（AI 抽取在 W4 接入后产生）" /> }}
+        locale={{ emptyText: <Empty description="No pending evidence (produced by AI extraction since W4)" /> }}
       />
     </Space>
   )
@@ -593,31 +595,31 @@ export default function OntologyStudio() {
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Space wrap>
         <Select
-          placeholder="选择已入库文档"
+          placeholder={t('ont.pickDoc')}
           style={{ width: 260 }}
           onChange={(v: number) => doExtract(v)}
           loading={busy}
           options={(extractDocs ?? []).map((d) => ({ value: d.id, label: d.title || d.filename }))}
         />
         <Typography.Text type="secondary">
-          LLM 只产候选：全部进入 draft 版本并挂 Evidence（待审核），不直接覆盖已发布模型。
+          {t('ont.llmCandidateNote')}
         </Typography.Text>
       </Space>
       {extractReport && (
-        <Card size="small" title={`抽取报告 · ${extractReport.model}`}>
+        <Card size="small" title={t('ont.extractReport', { model: extractReport.model })}>
           <Descriptions
             size="small"
             column={2}
             items={[
-              { key: 'c', label: '创建', children: Object.entries(extractReport.created).map(([k, v]) => `${k}×${v.length}`).join('  ') || '—' },
-              { key: 'e', label: '证据', children: `${extractReport.evidence_count} 条（待审核）` },
+              { key: 'c', label: t('common.create'), children: Object.entries(extractReport.created).map(([k, v]) => `${k}×${v.length}`).join('  ') || '—' },
+              { key: 'e', label: t('ont.tab.evidence'), children: `${extractReport.evidence_count}` },
             ]}
           />
           {extractReport.skipped.length > 0 && (
             <Alert
               type="warning"
               showIcon
-              message={`${extractReport.skipped.length} 个候选被跳过（重复/非法）`}
+              message={t('ont.skippedCandidates', { n: extractReport.skipped.length })}
               description={extractReport.skipped.map((s2) => `${s2.kind}: ${s2.name} — ${s2.reason}`).join('；')}
             />
           )}
@@ -635,17 +637,17 @@ export default function OntologyStudio() {
         pagination={{ pageSize: 8 }}
         dataSource={instances}
         columns={[
-          { title: '名称', dataIndex: 'name' },
-          { title: '概念', dataIndex: 'concept_id', render: (cid: number) => detail?.concepts.find((c) => c.id === cid)?.name ?? cid },
-          { title: '外部 ID', dataIndex: 'external_id', render: (v: string | null) => v ?? '—' },
+          { title: t('eval.col.name'), dataIndex: 'name' },
+          { title: t('ont.tab.concepts'), dataIndex: 'concept_id', render: (cid: number) => detail?.concepts.find((c) => c.id === cid)?.name ?? cid },
+          { title: t('ont.col.externalId'), dataIndex: 'external_id', render: (v: string | null) => v ?? '—' },
           {
-            title: '属性',
+            title: t('ont.col.attributes'),
             dataIndex: 'attributes',
             ellipsis: true,
             render: (a: Record<string, unknown>) => <Typography.Text style={{ fontSize: 12 }}>{JSON.stringify(a)?.slice(0, 60)}</Typography.Text>,
           },
         ]}
-        locale={{ emptyText: <Empty description="没有实例" /> }}
+        locale={{ emptyText: <Empty description={t('ont.noInstances')} /> }}
       />
     </Space>
   )
@@ -658,21 +660,21 @@ export default function OntologyStudio() {
       {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
       {ontologies.length === 0 ? (
         <Card>
-          <Empty description="还没有本体">
+          <Empty description="No ontology yet">
             <Button type="primary" onClick={() => setCreateOpen(true)}>
-              创建第一个本体
+              Create the first ontology
             </Button>
           </Empty>
         </Card>
       ) : (
         <>
           <Card
-            title="本体与版本"
+            title={t('ont.ontAndVersions')}
             extra={
               <Space>
                 <Select style={{ width: 200 }} value={ontId} onChange={setOntId} options={ontologies.map((o) => ({ value: o.id, label: o.name }))} />
                 <Button icon={<ApartmentOutlined />} onClick={() => setCreateOpen(true)}>
-                  新建本体
+                  {t('ont.newOntology')}
                 </Button>
               </Space>
             }
@@ -681,39 +683,39 @@ export default function OntologyStudio() {
               size="small"
               column={3}
               items={[
-                { key: 'p', label: '已发布', children: current?.published_label ?? '无' },
-                { key: 'd', label: '草稿', children: current?.draft_label ?? '无' },
-                { key: 'dom', label: '领域', children: current?.domain ?? '—' },
+                { key: 'p', label: t('ont.published'), children: current?.published_label ?? t('dbg.no') },
+                { key: 'd', label: t('ont.draft'), children: current?.draft_label ?? t('dbg.no') },
+                { key: 'dom', label: t('ont.domain'), children: current?.domain ?? '—' },
               ]}
             />
           </Card>
           <Tabs
             items={[
-              { key: 'versions', label: '版本治理', children: versionsTab },
-              { key: 'concepts', label: '概念', children: conceptsTab },
-              { key: 'relations', label: '关系', children: relationsTab },
-              { key: 'rules', label: '规则', children: rulesTab },
-              { key: 'capabilities', label: '能力', children: capabilitiesTab },
-              { key: 'extract', label: 'AI 抽取', children: extractTab },
-              { key: 'instances', label: '实例', children: instancesTab },
-              { key: 'evidence', label: '证据审核', children: evidenceTab },
+              { key: 'versions', label: t('ont.tab.versions'), children: versionsTab },
+              { key: 'concepts', label: t('ont.tab.concepts'), children: conceptsTab },
+              { key: 'relations', label: t('ont.tab.relations'), children: relationsTab },
+              { key: 'rules', label: t('ont.tab.rules'), children: rulesTab },
+              { key: 'capabilities', label: t('ont.tab.capabilities'), children: capabilitiesTab },
+              { key: 'extract', label: t('ont.tab.extract'), children: extractTab },
+              { key: 'instances', label: t('ont.tab.instances'), children: instancesTab },
+              { key: 'evidence', label: t('ont.tab.evidence'), children: evidenceTab },
             ]}
           />
         </>
       )}
 
-      <Modal title="创建本体" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={createOntology} confirmLoading={busy}>
+      <Modal title={t('ont.createOntology')} open={createOpen} onCancel={() => setCreateOpen(false)} onOk={createOntology} confirmLoading={busy}>
         <Form form={form} layout="vertical">
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
-            <Input placeholder="投资企业管理" />
+          <Form.Item name="name" label={t('eval.col.name')} rules={[{ required: true }]}>
+            <Input placeholder={t('ont.nameExamplePh')} />
           </Form.Item>
           <Form.Item name="slug" label="slug" rules={[{ required: true }]}>
             <Input placeholder="investment" />
           </Form.Item>
-          <Form.Item name="domain" label="领域插件标识">
+          <Form.Item name="domain" label={t('ont.domainPlugin')}>
             <Input placeholder="investment" />
           </Form.Item>
-          <Form.Item name="description" label="描述">
+          <Form.Item name="description" label={t('ont.description')}>
             <Input.TextArea rows={2} />
           </Form.Item>
         </Form>
@@ -733,16 +735,17 @@ function InstanceCreateForm({
   busy: boolean
 }) {
   const { message } = AntApp.useApp()
+  const { t } = useT()
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
   const concept = concepts.find((c) => c.id === form.getFieldValue('concept_id'))
   return (
     <Space wrap>
       <Button icon={<PlusOutlined />} onClick={() => setOpen(true)}>
-        添加实例
+        {t('ont.addInstance')}
       </Button>
       <Modal
-        title="添加实例"
+        title={t('ont.addInstance')}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={async () => {
@@ -751,7 +754,7 @@ function InstanceCreateForm({
           try {
             attrs = v.attributes ? JSON.parse(v.attributes) : {}
           } catch {
-            message.error('属性必须是合法 JSON')
+            message.error(t('ont.attrJsonError'))
             return
           }
           onCreate({ concept_id: v.concept_id, name: v.name, attributes: attrs })
@@ -761,13 +764,13 @@ function InstanceCreateForm({
         confirmLoading={busy}
       >
         <Form form={form} layout="vertical">
-          <Form.Item name="concept_id" label="概念" rules={[{ required: true }]}>
+          <Form.Item name="concept_id" label={t('ont.tab.concepts')} rules={[{ required: true }]}>
             <Select options={concepts.map((c) => ({ value: c.id, label: c.name }))} onChange={() => form.setFieldsValue({})} />
           </Form.Item>
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
-            <Input placeholder="如 A 企业" />
+          <Form.Item name="name" label={t('eval.col.name')} rules={[{ required: true }]}>
+            <Input placeholder={t("ont.nameExamplePh")} />
           </Form.Item>
-          <Form.Item name="attributes" label="属性 JSON">
+          <Form.Item name="attributes" label={t('ont.attrJson')}>
             <Input.TextArea rows={3} placeholder={concept ? `如 {${concept.attributes.map((a) => `"${a.slug}": ...`).join(', ')}}` : '{}'} />
           </Form.Item>
         </Form>

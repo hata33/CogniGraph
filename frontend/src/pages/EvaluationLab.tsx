@@ -247,7 +247,7 @@ export default function EvaluationLab() {
           {t('eval.synthesize')}
         </Button>
         <Typography.Text type="secondary">
-          合成集从当前 RAG 索引生成：每个 chunk 抽关键词为 query、期望命中该 chunk。它是链路冒烟集，不是能力评测集。
+          {t('eval.synthNote')}
         </Typography.Text>
       </Space>
       <Table
@@ -317,7 +317,7 @@ export default function EvaluationLab() {
           </>
         ) : (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            官方指标：Faithfulness + ContextualRecall（问答目标 rag_qa：检索→生成答案再评估；无密钥时记 skipped 不计失败）
+            {t('eval.deepevalNote')}
           </Typography.Text>
         )}
         <Radio.Group value={useJudge ? 'on' : 'off'} onChange={(e) => setUseJudge(e.target.value === 'on')} options={[
@@ -400,7 +400,7 @@ export default function EvaluationLab() {
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Space size={24} wrap>
               {rates(detail.result)}
-              <Statistic title={t('eval.col.mean')} value={detail.result.eval_coverage === 0 ? '不可用' : detail.result.mean_score.toFixed(3)} />
+              <Statistic title={t('eval.col.mean')} value={detail.result.eval_coverage === 0 ? t('eval.na') : detail.result.mean_score.toFixed(3)} />
               <Statistic title="P95" value={detail.result.latency_p95_ms} suffix="ms" />
               {detail.result.human_reviewed != null && detail.result.human_reviewed > 0 && (
                 <Statistic title={t('eval.humanPassRate')} value={((detail.result.human_pass_rate ?? 0) * 100).toFixed(0) + '%'} suffix={`(${detail.result.human_reviewed} 例)`} />
@@ -448,7 +448,7 @@ export default function EvaluationLab() {
                 { title: t('eval.col.output'), dataIndex: 'output', ellipsis: true, render: (v: unknown) => <Typography.Text code style={{ fontSize: 12 }}>{JSON.stringify(v)?.slice(0, 60)}</Typography.Text> },
               ]}
             />
-            <Alert type="info" showIcon message="人工复核与机器判定并存：机器 pass_rate 不被覆盖，human_pass_rate 单独计算。模型裁判的 reason 在每个 case 的 scores 里，可对照复核。" />
+            <Alert type="info" showIcon message={t('eval.humanNote')} />
           </Space>
         )}
       </Modal>

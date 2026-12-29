@@ -103,7 +103,7 @@ export default function RiskReview() {
     try {
       const batch = await riskApi.runAudit(versionId, auditLabel || undefined)
       setBatchId(batch.batch_id)
-      message.success(`审计批次已生成：${batch.n_evaluations} 条判定记录`)
+      message.success(t('risk.audit.doneMsg', { n: batch.n_evaluations }))
       const { evaluations } = await riskApi.queryAudit({ batch_id: batch.batch_id })
       setAudit(evaluations)
     } catch (e) {
@@ -123,7 +123,7 @@ export default function RiskReview() {
         i => i.name === instanceName,
       )
       if (!inst) {
-        message.warning('未找到该企业实例，请先重选本体并生成审计批次获取实例数据')
+        message.warning(t('risk.exposure.needInstance'))
         return
       }
       const d = await riskApi.exposureExplain(versionId, inst.id)
@@ -186,7 +186,7 @@ export default function RiskReview() {
             {facts.map(([k, v]) => `${k}=${String(v)}`).join('；')}
           </Typography.Text>
         ) : (
-          <Typography.Text type="secondary">缺：{hits.length ? '—' : '数据待补'}</Typography.Text>
+          <Typography.Text type="secondary">{t('risk.col.missing')}：{hits.length ? '—' : t('risk.dataPending')}</Typography.Text>
         )
       },
     },
@@ -281,13 +281,13 @@ export default function RiskReview() {
                   <Space direction="vertical" size={2} style={{ width: '100%' }}>
                     {row.evidence.map((ev, i) => (
                       <Typography.Text key={i} type="secondary" style={{ fontSize: 12 }}>
-                        证据：{ev.source_text}
+                        {t('risk.evidence')}：{ev.source_text}
                       </Typography.Text>
                     ))}
                     {row.suggested_actions.map((a, i) => (
                       <Typography.Text key={i} style={{ fontSize: 12 }}>
-                        建议：{a.action}
-                        {a.deadline_workdays ? `（期限 ${a.deadline_workdays} 个工作日）` : ''} —— {a.basis} · {a.note}
+                        {t('risk.suggestion')}：{a.action}
+                        {a.deadline_workdays ? `（${t('risk.suggestion.deadline', { n: a.deadline_workdays })}）` : ''} —— {a.basis} · {a.note}
                       </Typography.Text>
                     ))}
                     {row.guarantee_exposure.map((g, i) => (
@@ -322,7 +322,7 @@ export default function RiskReview() {
       )}
 
       <Card
-        title="规则执行审计（跨季度判定记录）"
+        title={t('risk.audit.title')}
         size="small"
         extra={
           <Space>

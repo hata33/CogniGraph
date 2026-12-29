@@ -41,6 +41,10 @@ import {
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { agentApi } from '../api/client'
+import { useT } from '../i18n'
+import { useLocaleStore } from '../i18n/locale'
+import { zh as zhDict } from '../i18n/zh'
+import { en as enDict } from '../i18n/en'
 import { errorText } from '../api/client'
 import type { AgentEvent, AgentRun, AgentRunStatus, CheckpointInfo, ContextSnapshot, RunStateSnapshot } from '../types'
 
@@ -68,13 +72,20 @@ const EVENT_ICON: Record<string, ReactNode> = {
   run_failed: <StopOutlined />,
 }
 
+function tr(key: string, params?: Record<string, string | number>) {
+  const locale = useLocaleStore.getState().locale
+  const text = ((locale === 'en' ? enDict : zhDict) as Record<string, string>)[key] ?? (zhDict as Record<string, string>)[key] ?? key
+  if (!params) return text as string
+  return (text as string).replace(/\{(\w+)\}/g, (_, n) => String(params[n] ?? `{${n}}`))
+}
+
 function eventDesc(e: AgentEvent): string {
   const d = e.data as Record<string, unknown>
   switch (e.type) {
     case 'run_started':
-      return `任务：${String(d.task ?? '').slice(0, 80)}`
+      return `${tr('dbg.ev.task')}：${String(d.task ?? '').slice(0, 80)}`
     case 'iteration_started':
-      return `消息数 ${d.message_count ?? '—'}`
+      return `${tr('dbg.ev.messages')} ${d.message_count ?? '—'}`
     case 'context_assembled': {
       const names = (d.tool_names as string[] | undefined) ?? []
       return `${d.total_tokens ?? '—'} tok / ${d.message_count ?? '—'} 消息 / 工具 ${names.join(', ') || '—'}${d.within_budget ? '' : '（超预算）'}`
@@ -82,13 +93,13 @@ function eventDesc(e: AgentEvent): string {
     case 'llm_responded':
       return `${d.model ?? ''} · ${(d.usage as {prompt?: number; completion?: number} | undefined)?.prompt ?? '—'}+${(d.usage as {completion?: number} | undefined)?.completion ?? '—'} tok${d.tool_calls && (d.tool_calls as unknown[]).length ? ` · ${(d.tool_calls as unknown[]).length} 个工具调用` : ' · 最终回答'}`
     case 'guard_checked': {
-      const label = d.allowed ? (d.cached ? '幂等命中' : '放行') : d.fatal ? '硬拦截' : '软拦截'
+      const label = d.allowed ? (d.cached ? tr('dbg.ev.idempotent') : tr('dbg.ev.pass')) : d.fatal ? tr('dbg.ev.hardBlock') : tr('dbg.ev.softBlock')
       return `${d.tool ?? ''}: ${label}${d.reason ? ` — ${String(d.reason).slice(0, 60)}` : ''}`
     }
     case 'approval_requested':
-      return `${d.tool ?? ''} ${JSON.stringify(d.arguments ?? {}).slice(0, 80)}${d.batch_size != null ? `（批次 ${Number(d.batch_index ?? 0) + 1}/${d.batch_size}，恢复后继续其余工具）` : ''}`
+      return `${d.tool ?? ''} ${JSON.stringify(d.arguments ?? {}).slice(0, 80)}${d.batch_size != null ? `（${tr('dbg.ev.batch')} ${Number(d.batch_index ?? 0) + 1}/${d.batch_size}，${tr('dbg.ev.batchResume')}）` : ''}`
     case 'approval_received':
-      return `${d.approved ? '批准' : '拒绝'} by ${d.by ?? '—'}`
+      return `${d.approved ? tr('dbg.ev.approved') : tr('dbg.ev.rejected')} by ${d.by ?? '—'}`
     case 'tool_called':
       return `${d.tool ?? ''} ${JSON.stringify(d.arguments ?? {}).slice(0, 70)}`
     case 'tool_returned': {
@@ -99,19 +110,19 @@ function eventDesc(e: AgentEvent): string {
         // 图谱检索：显示实体/关系/截断摘要（V0.8）
         const ents = (r.entities as unknown[] | undefined)?.length ?? 0
         const rels = (r.relations as unknown[] | undefined)?.length ?? 0
-        const tr = r.truncated as Record<string, number> | undefined
-        const truncated = tr ? Object.values(tr).some((v) => v > 0) : false
-        extra = ` · 实体 ${ents} / 关系 ${rels}${truncated ? '（超预算截断）' : ''}`
+        const truncMap = r.truncated as Record<string, number> | undefined
+        const truncated = truncMap ? Object.values(truncMap).some((v) => v > 0) : false
+        extra = ` · ${tr('dbg.ev.entities')} ${ents} / ${tr('dbg.ev.relations')} ${rels}${truncated ? tr('dbg.ev.truncated') : ''}`
       }
       if (!d.is_error && d.tool === 'search_knowledge' && r) {
-        extra = ` · 命中 ${r.hit_count ?? '—'}`
+        extra = ` · ${tr('dbg.ev.hits')} ${r.hit_count ?? '—'}`
       }
       return `${d.tool ?? ''}: ${isErr}${JSON.stringify(d.result ?? {}).slice(0, 90)}${extra}`
     }
     case 'checkpoint_saved':
-      return `原因 ${d.reason ?? ''} · 状态 ${d.status ?? ''}`
+      return `${tr('dbg.ev.reason')} ${d.reason ?? ''} · ${tr('dbg.ev.status')} ${d.status ?? ''}`
     case 'run_completed':
-      return `迭代 ${d.iterations ?? '—'} 次 · ${JSON.stringify(d.usage ?? {}).slice(0, 60)}`
+      return `${tr('dbg.ev.iterations')} ${d.iterations ?? '—'} · ${JSON.stringify(d.usage ?? {}).slice(0, 60)}`
     case 'run_failed':
       return String(d.error ?? d.status ?? '')
     default:
@@ -132,6 +143,7 @@ function eventColor(e: AgentEvent): string {
 }
 
 export default function AgentDebugger() {
+  const { t } = useT()
   const [statusFilter, setStatusFilter] = useState<string | undefined>()
   const [runs, setRuns] = useState<AgentRun[]>([])
   const [selected, setSelected] = useState<AgentRun | null>(null)
@@ -301,7 +313,7 @@ export default function AgentDebugger() {
       {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
 
       {/* ---- 实时执行（SSE） ---- */}
-      <Card title="实时执行（SSE）">
+      <Card title={t('dbg.live')}>
         <Space orientation="vertical" size={8} style={{ width: '100%' }}>
           <Space wrap>
             <Input style={{ width: 420 }} value={liveTask} onChange={(ev: unknown) => setLiveTask((ev as { target: { value: string } }).target.value)} placeholder="输入任务" />
@@ -310,7 +322,7 @@ export default function AgentDebugger() {
               loading={liveRunning}
               onClick={() => liveRun(liveTask)}
             >
-              实时运行
+              {t('dbg.liveRun')}
             </Button>
           </Space>
           {liveEvents.length > 0 && (
@@ -334,21 +346,21 @@ export default function AgentDebugger() {
 
       {/* ---- Runs 列表 ---- */}
       <Card
-        title="执行记录"
+        title={t('dbg.records')}
         extra={
           <Space>
             <Segmented
               value={statusFilter ?? 'all'}
               onChange={(v) => setStatusFilter(v === 'all' ? undefined : (v as string))}
               options={[
-                { value: 'all', label: '全部' },
-                { value: 'waiting_human', label: '待审批' },
-                { value: 'completed', label: '完成' },
-                { value: 'failed', label: '失败' },
+                { value: 'all', label: t('dbg.allStatuses') },
+                { value: 'waiting_human', label: t('dbg.waitingApproval') },
+                { value: 'completed', label: t('dbg.completed') },
+                { value: 'failed', label: t('dbg.failed') },
               ]}
             />
             <Button icon={<ReloadOutlined />} onClick={loadRuns}>
-              刷新
+              {t('common.refresh')}
             </Button>
           </Space>
         }
@@ -361,28 +373,28 @@ export default function AgentDebugger() {
           onRow={(r) => ({ onClick: () => openRun(r), style: { cursor: 'pointer' } })}
           columns={[
             { title: 'Run', dataIndex: 'run_id', width: 130, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
-            { title: '任务', dataIndex: 'task', ellipsis: true },
+            { title: t('llm.task'), dataIndex: 'task', ellipsis: true },
             {
-              title: '状态',
+              title: t('kh.col.status'),
               dataIndex: 'status',
               width: 120,
               render: (s: AgentRunStatus) => <Badge color={STATUS_COLOR[s] ?? 'default'} text={s} />,
             },
-            { title: '迭代', dataIndex: 'iteration', width: 70 },
+            { title: t('dbg.iterations'), dataIndex: 'iteration', width: 70 },
             {
               title: 'Token',
               width: 110,
               render: (_: unknown, r: AgentRun) => `${r.usage?.prompt_tokens ?? 0}+${r.usage?.completion_tokens ?? 0}`,
             },
             {
-              title: '工具',
+              title: t('dbg.tools'),
               width: 90,
               render: (_: unknown, r: AgentRun) =>
-                r.usage ? `${r.usage.tool_calls} 次${r.usage.tool_errors ? ` / ${r.usage.tool_errors} 错` : ''}` : '—',
+                r.usage ? `${r.usage.tool_calls} ${t('dbg.ev.calls')}${r.usage.tool_errors ? ` / ${r.usage.tool_errors} ${t('dbg.errors')}` : ''}` : '—',
             },
-            { title: '更新时间', dataIndex: 'updated_at', width: 170, render: (v: string | null) => v?.replace('T', ' ') ?? '—' },
+            { title: t('dbg.updatedAt'), dataIndex: 'updated_at', width: 170, render: (v: string | null) => v?.replace('T', ' ') ?? '—' },
           ]}
-          locale={{ emptyText: <Empty description="还没有 Agent 执行记录" /> }}
+          locale={{ emptyText: <Empty description="No agent runs yet" /> }}
         />
       </Card>
 
@@ -397,10 +409,10 @@ export default function AgentDebugger() {
           }
           extra={
             <Space>
-              <Button onClick={() => setRerunOpen(true)}>重新执行（回归）</Button>
+              <Button onClick={() => setRerunOpen(true)}>{t('dbg.rerun')}</Button>
               {selected.status === 'waiting_human' && (
                 <Button type="primary" danger onClick={() => setResumeOpen(true)}>
-                  审批 / 恢复
+                  {t('dbg.approveOrResume')}
                 </Button>
               )}
             </Space>
@@ -409,27 +421,27 @@ export default function AgentDebugger() {
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Typography.Paragraph style={{ margin: 0 }}>{selected.task}</Typography.Paragraph>
             {selected.final_content && (
-              <Card size="small" type="inner" title="最终回答">
+              <Card size="small" type="inner" title={t('dbg.finalAnswer')}>
                 <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selected.final_content}</Typography.Paragraph>
               </Card>
             )}
             {selected.error && <Alert type="error" showIcon message={selected.error} />}
             <Space size={32} wrap>
-              <Statistic title="迭代" value={selected.iteration} />
-              <Statistic title="LLM 调用" value={selected.usage?.llm_calls ?? 0} />
-              <Statistic title="工具调用" value={selected.usage?.tool_calls ?? 0} suffix={selected.usage?.tool_errors ? `/${selected.usage.tool_errors} 错` : ''} />
+              <Statistic title={t('dbg.iterations')} value={selected.iteration} />
+              <Statistic title={t('dbg.llmCalls')} value={selected.usage?.llm_calls ?? 0} />
+              <Statistic title={t('dbg.toolCalls')} value={selected.usage?.tool_calls ?? 0} suffix={selected.usage?.tool_errors ? `/${selected.usage.tool_errors} 错` : ''} />
               <Statistic title="Token" value={selected.usage ? (selected.usage.prompt_tokens ?? 0) + (selected.usage.completion_tokens ?? 0) : 0} />
             </Space>
             <Descriptions
               size="small"
               column={3}
               items={[
-                { key: 'mi', label: '最大迭代', children: selected.config?.max_iterations ?? '—' },
-                { key: 'bud', label: 'Token 预算', children: selected.config?.token_budget ?? '—' },
+                { key: 'mi', label: t('dbg.maxIter'), children: selected.config?.max_iterations ?? '—' },
+                { key: 'bud', label: t('dbg.tokenBudget'), children: selected.config?.token_budget ?? '—' },
                 {
                   key: 'allow',
-                  label: '工具白名单',
-                  children: selected.config?.tool_allowlist?.length ? selected.config.tool_allowlist.join(', ') : '全部',
+                  label: t('dbg.toolAllowlist'),
+                  children: selected.config?.tool_allowlist?.length ? selected.config.tool_allowlist.join(', ') : t('dbg.all'),
                 },
               ]}
             />
@@ -439,9 +451,9 @@ export default function AgentDebugger() {
 
       {/* ---- 事件时间线 ---- */}
       {selected && (
-        <Card title="执行时间线" loading={loading}>
+        <Card title={t('dbg.timeline')} loading={loading}>
           {iterations.length === 0 ? (
-            <Empty description="无事件" />
+            <Empty description={t('dbg.noEvents')} />
           ) : (
             <Timeline
               items={iterations.flatMap(([iter, evs]) => [
@@ -449,15 +461,15 @@ export default function AgentDebugger() {
                   color: 'blue',
                   children: (
                     <Space size={8}>
-                      <Typography.Text strong>迭代 {iter}</Typography.Text>
+                      <Typography.Text strong>{t('dbg.iterLabel', { n: iter })}</Typography.Text>
                       {iter > 0 && (
                         <>
                           <Button size="small" type="link" icon={<BugOutlined />} onClick={() => showContext(iter)}>
-                            上下文
+                            {t('dbg.context')}
                           </Button>
                           {checkpoints.some((c) => c.iteration === iter) && (
                             <Button size="small" type="link" icon={<RollbackOutlined />} onClick={() => showCheckpoint(iter)}>
-                              回放
+                              {t('dbg.replay')}
                             </Button>
                           )}
                         </>
@@ -473,7 +485,7 @@ export default function AgentDebugger() {
                       <Tag style={{ marginRight: 8 }}>{e.type}</Tag>
                       <span>{eventDesc(e)}</span>
                       {e.duration_ms != null && e.duration_ms > 0 && (
-                        <Tooltip title="耗时">
+                        <Tooltip title={t('rag.latency')}>
                           <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
                             {e.duration_ms}ms
                           </Typography.Text>
@@ -490,7 +502,7 @@ export default function AgentDebugger() {
 
       {/* ---- Context Inspector 抽屉 ---- */}
       <Drawer
-        title={contextIter != null ? `第 ${contextIter} 轮 · 模型看到的上下文` : '上下文'}
+        title={contextIter != null ? t('dbg.ctxTitle', { n: contextIter }) : t('dbg.context')}
         open={context != null}
         onClose={() => setContext(null)}
         width={560}
@@ -498,16 +510,16 @@ export default function AgentDebugger() {
         {context && (
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Space size={24}>
-              <Statistic title="总 Token（估算）" value={context.total_tokens} />
+              <Statistic title={t('dbg.totalTokens')} value={context.total_tokens} />
               <Statistic
-                title="预算内"
-                value={context.within_budget ? '是' : '否'}
+                title={t('dbg.withinBudget')}
+                value={context.within_budget ? t('dbg.yes') : t('dbg.no')}
                 valueStyle={{ color: context.within_budget ? '#3f8600' : '#cf1322' }}
               />
-              <Statistic title="消息 / 工具" value={`${context.message_count} / ${context.tool_count}`} />
+              <Statistic title={t('dbg.msgTools')} value={`${context.message_count} / ${context.tool_count}`} />
             </Space>
             <div>
-              <Typography.Text type="secondary">提供的工具：</Typography.Text>
+              <Typography.Text type="secondary">{t('dbg.providedTools')}：</Typography.Text>
               <div style={{ marginTop: 4 }}>
                 {context.tool_names.map((t) => (
                   <Tag key={t}>{t}</Tag>
@@ -520,11 +532,11 @@ export default function AgentDebugger() {
               pagination={false}
               dataSource={context.sections}
               columns={[
-                { title: '分段', dataIndex: 'name' },
+                { title: t('dbg.col.section'), dataIndex: 'name' },
                 { title: 'Token', dataIndex: 'tokens', width: 80 },
-                { title: '条数', dataIndex: 'count', width: 70 },
+                { title: t('dbg.col.count'), dataIndex: 'count', width: 70 },
                 {
-                  title: '处理',
+                  title: t('dbg.col.processed'),
                   dataIndex: 'action',
                   width: 100,
                   render: (a: string) => (
@@ -536,7 +548,7 @@ export default function AgentDebugger() {
             <Alert
               type="info"
               showIcon
-              message="每段的 action 解释了为什么这段被保留、压缩或丢弃——上下文不是黑盒。"
+              message={t('dbg.ctxNote')}
             />
           </Space>
         )}
@@ -544,7 +556,7 @@ export default function AgentDebugger() {
 
       {/* ---- Checkpoint 回放抽屉 ---- */}
       <Drawer
-        title={checkpointState ? `第 ${checkpointState.iteration} 轮 · Checkpoint 回放` : '回放'}
+        title={checkpointState ? t('dbg.ckptTitle', { n: checkpointState.iteration }) : t('dbg.replay')}
         open={checkpointState != null}
         onClose={() => setCheckpointState(null)}
         width={640}
@@ -552,7 +564,7 @@ export default function AgentDebugger() {
         {checkpointState && (
           <Space orientation="vertical" size={8} style={{ width: '100%' }}>
             <Typography.Text type="secondary">
-              以下为该轮结束时 AgentState 的 messages——模型在下一轮将看到的内容。
+              {t('dbg.ckptNote')}
             </Typography.Text>
             {checkpointState.state.messages.map((m, i) => (
               <Card key={i} size="small" type="inner" title={<Tag>{m.role}</Tag>}>
@@ -567,29 +579,29 @@ export default function AgentDebugger() {
 
       {/* ---- 审批对话框 ---- */}
       <Modal
-        title="Human-in-the-Loop 审批"
+        title={t('dbg.hitlTitle')}
         open={resumeOpen}
         onCancel={() => setResumeOpen(false)}
         footer={null}
       >
         {selected?.status === 'waiting_human' && (
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            <Typography.Text>该 Run 正在等待人工审批后继续执行。</Typography.Text>
+            <Typography.Text>{t('dbg.hitlWaiting')}</Typography.Text>
             <Button type="primary" block loading={loading} onClick={() => resume(true)}>
-              批准并继续
+              {t('dbg.approveResume')}
             </Button>
             <Button danger block loading={loading} onClick={() => resume(false)}>
-              拒绝（错误将作为结果返回给模型）
+              {t('dbg.rejectHint')}
             </Button>
           </Space>
         )}
       </Modal>
 
       {/* ---- 回归重跑对话框 ---- */}
-      <Modal title="重新执行（回归测试）" open={rerunOpen} onCancel={() => setRerunOpen(false)} footer={null}>
+      <Modal title={t('dbg.rerunTitle')} open={rerunOpen} onCancel={() => setRerunOpen(false)} footer={null}>
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <Typography.Text type="secondary">
-            用相同任务与配置再跑一次。结合 Evaluation Lab 的数据集可做回归对比。
+            {t('dbg.rerunNote')}
           </Typography.Text>
           <Button
             type="primary"
@@ -597,7 +609,7 @@ export default function AgentDebugger() {
             loading={loading}
             onClick={() => selected && rerun(selected.task, selected.config?.max_iterations ?? 10, selected.config?.token_budget ?? 50000)}
           >
-            执行
+            {t('eval.run')}
           </Button>
         </Space>
       </Modal>

@@ -28,15 +28,23 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { errorText, ragApi } from '../api/client'
 import { useT } from '../i18n'
+import { useLocaleStore } from '../i18n/locale'
+import { zh as zhDict } from '../i18n/zh'
+import { en as enDict } from '../i18n/en'
 import type { GraphIndexInfo, RagCompareResult, RagHit, UnifiedCompareResult, UnifiedSearchResult } from '../types'
 
 const NATIVE_MODES = ['bm25', 'vector', 'hybrid']
+// 模块级：直查字典（组件渲染时 locale 已定）
+function tr(key: string) {
+  const locale = useLocaleStore.getState().locale
+  return ((locale === 'en' ? enDict : zhDict) as Record<string, string>)[key] ?? (zhDict as Record<string, string>)[key] ?? key
+}
 const LIGHTRAG_MODES = [
-  { value: 'naive', label: 'naive（纯向量）' },
-  { value: 'local', label: 'local（实体邻域）' },
-  { value: 'global', label: 'global（主题）' },
-  { value: 'hybrid', label: 'hybrid（关键词双路）' },
-  { value: 'mix', label: 'mix（全混合）' },
+  { value: 'naive', label: tr('rag.naive') },
+  { value: 'local', label: tr('rag.local') },
+  { value: 'global', label: tr('rag.global') },
+  { value: 'hybrid', label: tr('rag.hybridMode') },
+  { value: 'mix', label: tr('rag.mix') },
 ]
 
 export default function RagPlayground() {
@@ -129,7 +137,7 @@ export default function RagPlayground() {
         </Button>
         <PopconfirmRebuild onConfirm={() => wrap(rebuild)} />
         <Typography.Text type="secondary">
-          无密钥时用 Hashing 嵌入（baseline）；配置 DASHSCOPE_API_KEY 后自动升级真 embedding，需强制重建。
+          {t('rag.embeddingNote')}
         </Typography.Text>
       </Space>
       <Table
@@ -169,8 +177,8 @@ export default function RagPlayground() {
                 <Tag color={s === 'ready' ? 'green' : s === 'failed' ? 'red' : s === 'building' ? 'blue' : 'default'}>{s}</Tag>
               ),
             },
-            { title: '代数', dataIndex: 'generation', width: 60 },
-            { title: '文档', dataIndex: 'doc_count', width: 70 },
+            { title: t('rag.col.generation'), dataIndex: 'generation', width: 60 },
+            { title: t('rag.col.docCount2'), dataIndex: 'doc_count', width: 70 },
             {
               title: t('rag.col.docDetail'),
               dataIndex: 'documents',
@@ -179,16 +187,16 @@ export default function RagPlayground() {
                 d ? Object.entries(d).map(([k, v]) => <Tag key={k}>{k}: {v}</Tag>) : '—',
             },
             { title: 'Embedder', dataIndex: 'embedder', width: 110, render: (v: string | null) => v ?? '—' },
-            { title: '维度', dataIndex: 'embedding_dim', width: 70, render: (v: number | null) => v ?? '—' },
-            { title: '耗时', dataIndex: 'build_ms', width: 90, render: (v: number | null) => (v != null ? `${v}ms` : '—') },
+            { title: t('rag.col.dim'), dataIndex: 'embedding_dim', width: 70, render: (v: number | null) => v ?? '—' },
+            { title: t('rag.latency'), dataIndex: 'build_ms', width: 90, render: (v: number | null) => (v != null ? `${v}ms` : '—') },
             {
-              title: '错误',
+              title: t('llm.col.error'),
               dataIndex: 'error',
               ellipsis: true,
               render: (v: string | null) => (v ? <Typography.Text type="danger" style={{ fontSize: 12 }}>{v}</Typography.Text> : '—'),
             },
           ]}
-          locale={{ emptyText: <Empty description="上传文档时选择 lightrag/dual 索引模式，或在此手动构建" /> }}
+          locale={{ emptyText: <Empty description={t('rag.manualBuildHint')} /> }}
         />
       </Card>
     </Space>
@@ -263,7 +271,7 @@ export default function RagPlayground() {
                 ? ([
                     { title: 'chunk_id', dataIndex: 'chunk_id', width: 80 },
                     {
-                      title: '分数',
+                      title: t('rag.col.score'),
                       dataIndex: 'score',
                       width: 90,
                       render: (v: number | null) => (v != null ? v.toFixed(4) : '—'),
@@ -425,7 +433,7 @@ export default function RagPlayground() {
       )}
       {unifiedCompare && (
         <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
-          LightRAG 方案在无模型密钥或未建图时会如实显示 warning（不伪造结果）；native 与 lightrag 的分数量纲不可比，对照看内容与来源。
+          {t('rag.compareNote')}
         </Typography.Paragraph>
       )}
     </Space>

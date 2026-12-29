@@ -87,7 +87,7 @@ export default function SupervisorStudio() {
     <Typography.Title level={3}>{t('supervisor.title')}</Typography.Title>
     <Typography.Paragraph type="secondary">{t('supervisor.desc')}</Typography.Paragraph>
     <Card>
-      <Input.TextArea aria-label="任务目标" rows={3} maxLength={6000} value={task} onChange={e=>setTask(e.target.value)} placeholder="例如：对比两种知识库检索方案，给出适用条件、风险和验证步骤" />
+      <Input.TextArea aria-label={t('supervisor.taskGoal')} rows={3} maxLength={6000} value={task} onChange={e=>setTask(e.target.value)} placeholder="例如：对比两种知识库检索方案，给出适用条件、风险和验证步骤" />
       <Space wrap style={{margin:'16px 0'}}>
         {t('supervisor.concurrency')} <InputNumber min={1} max={4} precision={0} value={limit} onChange={n=>setLimit(n??1)}/>
         {t('supervisor.verify')} <Switch checked={verify} onChange={setVerify}/>
@@ -97,7 +97,7 @@ export default function SupervisorStudio() {
       <Collapse ghost items={[{key:'plan',label:plan.trim()?t('supervisor.customPlan'):t('supervisor.autoPlanHint'),children:<>
         <Button type="link" onClick={()=>setPlan(JSON.stringify(example,null,2))}>{t('supervisor.loadExample')}</Button>
         <Button type="link" onClick={()=>setPlan('')}>{t('supervisor.autoPlan')}</Button>
-        <Input.TextArea aria-label="任务图 JSON" rows={8} value={plan} onChange={e=>setPlan(e.target.value)} placeholder="留空自动规划。每个成员的 tools 必须属于上方授权范围。"/>
+        <Input.TextArea aria-label={t('supervisor.planJson')} rows={8} value={plan} onChange={e=>setPlan(e.target.value)} placeholder="留空自动规划。每个成员的 tools 必须属于上方授权范围。"/>
       </>}]} />
     </Card>
     <Space wrap style={{margin:'20px 0'}}>

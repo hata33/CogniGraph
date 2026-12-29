@@ -141,7 +141,7 @@ export default function KnowledgeHub() {
   const upload = async (file: File) => {
     try {
       const doc = await api.uploadFile(file, indexMode)
-      if (doc.status === 'failed') message.warning(`解析失败：${doc.error}`)
+      if (doc.status === 'failed') message.warning(t('kh.parseFailed', { err: doc.error ?? '' }))
       else {
         message.success(t('kh.ingested', { name: doc.filename }))
         if (indexMode !== 'native') message.info(t('kh.graphBuilding'))
@@ -169,7 +169,7 @@ export default function KnowledgeHub() {
   const retryGraphBuild = async (name: string) => {
     try {
       const r = await ragApi.graphBuild(name)
-      message.info(`图谱构建：${r.status}${r.built != null ? `（成功 ${r.built}${r.failed ? `，失败 ${r.failed}` : ''}）` : ''}`)
+      message.info(t('kh.graphBuildMsg', { status: r.status, built: r.built ?? '', failed: r.failed ?? '' }))
       await load()
     } catch (e) {
       message.error(errorText(e))
@@ -186,8 +186,8 @@ export default function KnowledgeHub() {
           <Segmented
             value={filter}
             options={[
-              { label: '全部', value: 'all' },
-              { label: '失败', value: 'failed' },
+              { label: t('dbg.allStatuses'), value: 'all' },
+              { label: t('dbg.failed'), value: 'failed' },
             ]}
             onChange={(v) => setFilter(v as 'all' | 'failed')}
           />
@@ -254,7 +254,7 @@ export default function KnowledgeHub() {
           columns={[
             { title: t('kh.col.index'), dataIndex: 'name' },
             {
-              title: '状态',
+              title: t('kh.col.status'),
               dataIndex: 'status',
               width: 90,
               render: (s: GraphIndexInfo['status']) => (
@@ -263,7 +263,7 @@ export default function KnowledgeHub() {
             },
             { title: t('kh.col.docCount'), dataIndex: 'doc_count', width: 80 },
             {
-              title: '文档明细',
+              title: t('rag.col.docDetail'),
               dataIndex: 'documents',
               width: 220,
               render: (d: GraphIndexInfo['documents']) =>
@@ -282,7 +282,7 @@ export default function KnowledgeHub() {
               render: (v: string | null) => (v ? new Date(v).toLocaleString() : '—'),
             },
             {
-              title: '操作',
+              title: t('kh.col.actions'),
               width: 110,
               render: (_: unknown, r: GraphIndexInfo) => (
                 <Space>
