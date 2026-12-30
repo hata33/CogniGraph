@@ -769,6 +769,11 @@ def delete_rule(db: Session, version_id: int, rule_id: int) -> None:
     db.commit()
 
 
+def capabilities_for_version(db: Session, version_id: int) -> list[Capability]:
+    """版本下全部能力（按 id 稳定序）。供能力图编译器（app/capability）经 service 边界调用。"""
+    return db.query(Capability).filter(Capability.version_id == version_id).order_by(Capability.id).all()
+
+
 def create_capability(db: Session, version_id: int, data: dict) -> Capability:
     v = _require_draft(db, version_id)
     _unique(db, Capability, v.id, data["slug"])
