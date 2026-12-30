@@ -375,6 +375,65 @@ export const providerApi = {
     }>('/api/eval/providers'),
 }
 
+// ---- Capability Studio（能力编排） ----
+
+export interface CapabilityNode {
+  name: string
+  domain: string
+  inputs: string[]
+  output: string | null
+  executable: boolean
+  has_steps: boolean
+}
+
+export interface CapabilityGraph {
+  nodes: CapabilityNode[]
+  hierarchy: { child: string; parent: string }[]
+  conflicts: string[]
+}
+
+export interface CapabilityPlanResult {
+  source: 'deterministic' | 'llm' | 'none'
+  plan?: { steps: Record<string, unknown>[]; targets: string[]; pruned: string[] } | null
+  llm_reason?: string | null
+  conflicts: string[]
+}
+
+export interface CapabilityRunResult {
+  results: unknown[]
+  trace: string[]
+  conflicts: string[]
+  events: { seq: number; type: string; data: unknown }[]
+}
+
+export interface CapabilityResolveFact {
+  value: unknown
+  source: 'instance' | 'llm_numeric'
+  llm_extracted: boolean
+}
+
+export interface CapabilityResolveResult {
+  goal: string
+  reason: string
+  facts: Record<string, CapabilityResolveFact>
+  matched_instances: { instance_id: number; name: string; concept: string; external_id: string | null }[]
+  unbound_ports: string[]
+  conflicts: string[]
+}
+
+export const capabilityApi = {
+  graph: (ontologyVersionId?: number | null) =>
+    request<CapabilityGraph>(
+      `/api/capabilities/graph${ontologyVersionId != null ? `?ontology_version_id=${ontologyVersionId}` : ''}`,
+    ),
+  plan: (body: { goal: string; facts: string[]; ontology_version_id?: number; collect?: boolean; allow_llm?: boolean }) =>
+    request<CapabilityPlanResult>('/api/capabilities/plan', json(body)),
+  run: (body: { goal: string; facts: Record<string, unknown>; ontology_version_id?: number; collect?: boolean }) =>
+    request<CapabilityRunResult>('/api/capabilities/run', json(body)),
+  resolve: (body: { text: string; ontology_version_id?: number }) =>
+    request<CapabilityResolveResult>('/api/capabilities/resolve', json(body)),
+}
+
 export const evalVersionApi = {
   newVersion: (datasetId: string, body: { name?: string; cases?: unknown[] }) =>
     request<EvalDataset>(`/api/eval/datasets/${datasetId}/versions`, json(body)),

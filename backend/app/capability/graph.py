@@ -111,6 +111,42 @@ class CapabilityGraph:
 
     # ---- 规划（原型 plan 的移植） ----
 
+    def can_produce(self, port: Port) -> bool:
+        """端口是否可被产出：有生产者，或是某节点的可推导中间端口（有子端口能产出它）。"""
+        if port in self._producers:
+            return True
+        # 有已知子端口的抽象端口视为可产出（collect 模式可收集）
+        return any(self._is_subtype(child, port) for child in self._producers)
+
+    def candidate_ports(self) -> list[Port]:
+        return sorted(self._producers)
+
+    def missing_inputs(self, goal: Port, known: Iterable[Port]) -> list[Port]:
+        """goal 生产链上缺失且无生产者的输入端口（NL resolve 的 unbound 计算与补参提示）。"""
+        known_set = set(known)
+        missing: set[Port] = set()
+        visited: set[Port] = set()
+        stack = [goal]
+        while stack:
+            p = stack.pop()
+            if p in visited or p in known_set:
+                continue
+            visited.add(p)
+            producer = self._producers.get(p)
+            if producer is None:
+                # 无直接生产者：能经子类型产出（有节点的输出是该端口的子端口）则沿子类型继续；
+                # 也没有可用的已知子端口 → 真正的缺口
+                subtype_outputs = [out for out in self._producers if self._is_subtype(out, p)]
+                if subtype_outputs:
+                    stack.extend(subtype_outputs)
+                elif not any(self._is_subtype(child, p) for child in known_set):
+                    missing.add(p)
+                continue
+            for _, port in producer.inputs:
+                if port not in known_set:
+                    stack.append(port)
+        return sorted(missing)
+
     def is_subtype(self, port: Port, ancestor: Port) -> bool:
         """端口继承判断（collect 模式的子类型收集）。"""
         return self._is_subtype(port, ancestor)

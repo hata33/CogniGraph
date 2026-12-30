@@ -3,6 +3,7 @@ import {
   AppstoreOutlined,
   BarChartOutlined,
   BugOutlined,
+  ClusterOutlined,
   CloudUploadOutlined,
   ExperimentOutlined,
   GlobalOutlined,
@@ -83,6 +84,11 @@ export default function AppLayout() {
               key: '/ontology',
               icon: <ApartmentOutlined />,
               label: <NavLink to="/ontology">{t('menu.ontology')}</NavLink>,
+            },
+            {
+              key: '/capabilities',
+              icon: <ClusterOutlined />,
+              label: <NavLink to="/capabilities">{t('menu.capability')}</NavLink>,
             },
             {
               key: '/eval',

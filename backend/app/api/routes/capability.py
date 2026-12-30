@@ -17,9 +17,14 @@ from app.capability import (
     make_step_executor,
     plan_hybrid,
 )
+
+# 示例领域（Finance/SupplyChain）随路由导入注册进全局图——保证 /graph /plan /resolve 开箱可演示
+from app.capability.domains import register_example_domains as _register_example_domains
 from app.core.db import get_db
 from app.llm.gateway import LLMGateway
 from app.ontology.service import OntologyError
+
+_register_example_domains(global_graph())
 
 router = APIRouter(prefix="/api/capabilities", tags=["capabilities"])
 
@@ -173,3 +178,36 @@ def graph_view(ontology_version_id: int | None = None, db: Session = Depends(get
     except OntologyError as e:
         raise HTTPException(e.status, {"message": str(e)}) from e
     return _graph_to_dict(snapshot.graph) | {"conflicts": snapshot.conflicts}
+
+
+class ResolveIn(BaseModel):
+    text: str
+    ontology_version_id: int | None = None
+
+
+@router.post("/resolve")
+def resolve(req: ResolveIn, db: Session = Depends(get_db)):
+    """自然语言 → 目标端口 + facts 绑定（不执行；数值事实标注 llm_extracted 待确认）。"""
+    from app.capability.nl import ResolveError, resolve_nl
+
+    try:
+        snapshot = build_snapshot(db, req.ontology_version_id, base=global_graph())
+        result = resolve_nl(
+            snapshot.graph,
+            _gateway(db),
+            req.text,
+            db=db,
+            ontology_version_id=req.ontology_version_id,
+        )
+    except ResolveError as e:
+        raise HTTPException(422, {"message": str(e), "candidates": e.candidates}) from e
+    except OntologyError as e:
+        raise HTTPException(e.status, {"message": str(e)}) from e
+    return {
+        "goal": result.goal,
+        "reason": result.reason,
+        "facts": result.facts,
+        "matched_instances": result.matched_instances,
+        "unbound_ports": result.unbound_ports,
+        "conflicts": snapshot.conflicts,
+    }

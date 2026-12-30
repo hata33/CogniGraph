@@ -774,6 +774,21 @@ def capabilities_for_version(db: Session, version_id: int) -> list[Capability]:
     return db.query(Capability).filter(Capability.version_id == version_id).order_by(Capability.id).all()
 
 
+def find_instances_by_name(db: Session, version_id: int, name: str) -> list[OntologyInstance]:
+    """按名字/业务主键模糊匹配版本下的实例（自然语言实体绑定用）。
+
+    顺序：精确名 > 前缀名 > external_id 精确。无匹配返回空列表。
+    """
+    q = db.query(OntologyInstance).filter(OntologyInstance.version_id == version_id)
+    exact = q.filter(OntologyInstance.name == name).all()
+    if exact:
+        return exact
+    prefixed = q.filter(OntologyInstance.name.like(f"{name}%")).order_by(OntologyInstance.id).all()
+    if prefixed:
+        return prefixed
+    return q.filter(OntologyInstance.external_id == name).all()
+
+
 def create_capability(db: Session, version_id: int, data: dict) -> Capability:
     v = _require_draft(db, version_id)
     _unique(db, Capability, v.id, data["slug"])

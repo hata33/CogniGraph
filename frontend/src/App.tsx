@@ -18,6 +18,7 @@ import KnowledgeHub from './pages/KnowledgeHub'
 import ModelPlayground from './pages/ModelPlayground'
 import OntologyStudio from './pages/OntologyStudio'
 import RagPlayground from './pages/RagPlayground'
+import CapabilityStudio from './pages/CapabilityStudio'
 
 export default function App() {
   const locale = useLocaleStore((s) => s.locale)
@@ -39,6 +40,7 @@ export default function App() {
               <Route path="eval" element={<EvaluationLab />} />
               <Route path="risk" element={<RiskReview />} />
               <Route path="ontology" element={<OntologyStudio />} />
+              <Route path="capabilities" element={<CapabilityStudio />} />
               <Route path="rag" element={<RagPlayground />} />
             </Route>
           </Routes>

@@ -107,6 +107,8 @@ export default function GraphCanvas({ data, loading, error, onLabelSearch, heigh
         labelRenderedSizeThreshold: 8,
         minCameraRatio: 0.1,
         maxCameraRatio: 10,
+        // size 用屏幕像素而非图坐标单位：小图（2-3 节点）autoRescale 放大时节点不会被画成巨块
+        itemSizesReference: 'screen',
       },
       nodeReducer: (node, attrs) => {
         const res = { ...attrs }
