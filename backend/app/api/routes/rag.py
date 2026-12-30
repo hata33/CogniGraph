@@ -172,6 +172,57 @@ def graph_index_build(name: str, req: GraphBuildRequest, db: Session = Depends(g
         raise HTTPException(422, str(e)) from e
 
 
+@router.get("/graph/indexes/{name}/graph")
+async def graph_data(
+    name: str,
+    label: str = "*",
+    max_depth: int = 2,
+    max_nodes: int = 300,
+    db: Session = Depends(get_db),
+):
+    """读取 LightRAG 索引的图谱子网（节点/边）供前端可视化。
+
+    label='*' 返回全图（受 LightRAG max_graph_nodes 上限约束）；
+    其余值按实体名做局部展开（max_depth 跳数）。
+    索引不存在 → 404；未 ready → 409。
+    """
+    from app.rag import lightrag_bridge as bridge
+    from app.rag.graph_index import index_status
+
+    statuses = {s["name"]: s for s in index_status(db, name)}
+    if name not in statuses:
+        raise HTTPException(404, f"graph index not found: {name}")
+    if statuses[name].get("status") != "ready":
+        raise HTTPException(409, f"graph index not ready: {statuses[name].get('status')}")
+
+    rag = bridge.get_lightrag(name)
+    kg = await bridge.run_on_worker(rag.get_knowledge_graph(label, max_depth=max_depth, max_nodes=max_nodes))
+    return {
+        "nodes": [
+            {
+                "id": n.id,
+                "labels": n.labels,
+                "entity_type": n.properties.get("entity_type"),
+                "description": n.properties.get("description"),
+                "degree": n.properties.get("degree"),
+            }
+            for n in kg.nodes
+        ],
+        "edges": [
+            {
+                "id": e.id,
+                "source": e.source,
+                "target": e.target,
+                "description": e.properties.get("description"),
+                "keywords": e.properties.get("keywords"),
+                "weight": e.properties.get("weight"),
+            }
+            for e in kg.edges
+        ],
+        "is_truncated": kg.is_truncated,
+    }
+
+
 # ---------- 统一检索（V0.8 M2.2：Native / LightRAG 同一协议） ----------
 
 

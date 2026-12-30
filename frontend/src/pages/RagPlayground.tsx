@@ -3,9 +3,16 @@
  *
  * V0.8：统一检索协议——Native（bm25/vector/hybrid）与 LightRAG（naive/local/global/hybrid/mix）
  * 同一界面切换；多方案并排对照（八方案）；LightRAG 实体/关系展示；图谱索引生命周期管理。
+ * 布局：左主列（对话式检索 + 结果），右侧 280px 检索设置侧卡（SettingsSideCard）。
  */
 
-import { ApartmentOutlined, DatabaseOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
+import {
+  ApartmentOutlined,
+  DatabaseOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  UndoOutlined,
+} from '@ant-design/icons'
 import {
   Alert,
   Button,
@@ -16,17 +23,25 @@ import {
   InputNumber,
   Popconfirm,
   Radio,
+  Row,
   Select,
   Space,
-  Statistic,
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
+  theme,
 } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 
 import { errorText, ragApi } from '../api/client'
+import { EntityTag, GraphLegendCard } from '../components/EntityTag'
+import GraphCanvas from '../components/GraphCanvas'
+import PageHeader from '../components/PageHeader'
+import SettingsSideCard from '../components/SettingsSideCard'
+import StatTile from '../components/StatTile'
+import StatusBadge from '../components/StatusBadge'
 import { useT } from '../i18n'
 import { useLocaleStore } from '../i18n/locale'
 import { zh as zhDict } from '../i18n/zh'
@@ -34,6 +49,8 @@ import { en as enDict } from '../i18n/en'
 import type { GraphIndexInfo, RagCompareResult, RagHit, UnifiedCompareResult, UnifiedSearchResult } from '../types'
 
 const NATIVE_MODES = ['bm25', 'vector', 'hybrid']
+const DEFAULT_MODE: Record<'native' | 'lightrag', string> = { native: 'hybrid', lightrag: 'local' }
+const DEFAULT_TOP_K = 5
 // 模块级：直查字典（组件渲染时 locale 已定）
 function tr(key: string) {
   const locale = useLocaleStore.getState().locale
@@ -49,6 +66,16 @@ const LIGHTRAG_MODES = [
 
 export default function RagPlayground() {
   const { t } = useT()
+  const {
+    token: {
+      colorPrimary,
+      colorTextLightSolid,
+      colorBgLayout,
+      colorBorderSecondary,
+      colorWarning,
+      borderRadiusLG,
+    },
+  } = theme.useToken()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [indexes, setIndexes] = useState<{ name: string; embedder: string; chunk_count: number; build_ms: number }[]>([])
@@ -59,10 +86,11 @@ export default function RagPlayground() {
   const [mode, setMode] = useState('hybrid')
   const [rewrite, setRewrite] = useState(false)
   const [rerankMode, setRerankMode] = useState<string>('on')
-  const [topK, setTopK] = useState(5)
+  const [topK, setTopK] = useState(DEFAULT_TOP_K)
   const [unified, setUnified] = useState<UnifiedSearchResult | null>(null)
   const [compare, setCompare] = useState<RagCompareResult | null>(null)
   const [unifiedCompare, setUnifiedCompare] = useState<UnifiedCompareResult | null>(null)
+  const [activeTab, setActiveTab] = useState('search')
 
   const load = useCallback(async () => {
     try {
@@ -129,6 +157,16 @@ export default function RagPlayground() {
       await load()
     })
 
+  const nonDefaultMode = mode !== DEFAULT_MODE[provider]
+
+  const entityTypeCounts = () => {
+    const counts: Record<string, number> = {}
+    unified?.entities?.forEach((e) => {
+      if (e.entity_type) counts[e.entity_type] = (counts[e.entity_type] ?? 0) + 1
+    })
+    return counts
+  }
+
   const indexTab = (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Space wrap>
@@ -172,10 +210,8 @@ export default function RagPlayground() {
             {
               title: t('kh.col.status'),
               dataIndex: 'status',
-              width: 90,
-              render: (s: GraphIndexInfo['status']) => (
-                <Tag color={s === 'ready' ? 'green' : s === 'failed' ? 'red' : s === 'building' ? 'blue' : 'default'}>{s}</Tag>
-              ),
+              width: 100,
+              render: (s: GraphIndexInfo['status']) => <StatusBadge status={s} />,
             },
             { title: t('rag.col.generation'), dataIndex: 'generation', width: 60 },
             { title: t('rag.col.docCount2'), dataIndex: 'doc_count', width: 70 },
@@ -203,112 +239,93 @@ export default function RagPlayground() {
   )
 
   const searchTab = (
-    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-      <Space wrap>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+      {/* 查询输入 */}
+      <Space.Compact style={{ width: '100%' }}>
         <Input
-          style={{ width: 400 }}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onPressEnter={search}
           placeholder={t('rag.queryPh')}
+          size="large"
         />
-        <Radio.Group
-          value={provider}
-          onChange={(e) => {
-            const p = e.target.value as 'native' | 'lightrag'
-            setProvider(p)
-            setMode(p === 'native' ? 'hybrid' : 'local')
-          }}
-          optionType="button"
-          options={[
-            { value: 'native', label: 'Native RAG' },
-            { value: 'lightrag', label: 'LightRAG' },
-          ]}
-        />
-        {provider === 'native' ? (
-          <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} optionType="button" options={NATIVE_MODES.map((m) => ({ value: m, label: m }))} />
-        ) : (
-          <Select value={mode} onChange={setMode} style={{ width: 180 }} options={LIGHTRAG_MODES} />
-        )}
-        <span>top_k</span>
-        <InputNumber min={1} max={20} value={topK} onChange={(v) => setTopK(v ?? 5)} />
-        {provider === 'native' && (
-          <>
-            <Checkbox checked={rewrite} onChange={(e) => setRewrite(e.target.checked)}>
-              {t('rag.llmRewrite')}
-            </Checkbox>
-            <Select value={rerankMode} onChange={setRerankMode} style={{ width: 130 }} options={[
-              { value: 'on', label: t('rag.deterministic') },
-              { value: 'api', label: t('rag.apiRerank') },
-              { value: 'off', label: t('rag.noRerank') },
-            ]} />
-          </>
-        )}
-        <Button type="primary" icon={<SearchOutlined />} loading={busy} onClick={search}>
+        <Button type="primary" size="large" icon={<SearchOutlined />} loading={busy} onClick={search}>
           {t('rag.search')}
         </Button>
-      </Space>
+      </Space.Compact>
+
       {unified && (
         <>
-          <Space size={24} wrap>
-            <Statistic title={t('rag.engine')} value={unified.provider} />
-            <Statistic title={t('rag.mode')} value={unified.mode} />
-            <Statistic title={t('rag.hits')} value={unified.hits.length} />
-            <Statistic title={t('rag.latency')} value={`${unified.latency_ms}ms`} />
-          </Space>
+          <Row gutter={16}>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <StatTile label={t('rag.engine')} value={unified.provider} />
+            </div>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <StatTile label={t('rag.mode')} value={unified.mode} />
+            </div>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <StatTile label={t('rag.hits')} value={unified.hits.length} />
+            </div>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <StatTile label={t('rag.latency')} value={unified.latency_ms} suffix="ms" />
+            </div>
+          </Row>
+
           {unified.warnings.length > 0 && (
             <Alert type="warning" showIcon message={unified.warnings.join('；')} />
           )}
-          <Table
-            rowKey={(_, i) => String(i)}
-            size="small"
-            pagination={false}
-            dataSource={unified.hits}
-            columns={[
-              { title: '#', width: 40, render: (_: unknown, __: unknown, i: number) => i + 1 },
-              { title: t('rag.col.source'), dataIndex: 'source', width: 180, render: (v: string | null) => v ?? '—' },
-              ...(unified.provider === 'native'
-                ? ([
-                    { title: 'chunk_id', dataIndex: 'chunk_id', width: 80 },
-                    {
-                      title: t('rag.col.score'),
-                      dataIndex: 'score',
-                      width: 90,
-                      render: (v: number | null) => (v != null ? v.toFixed(4) : '—'),
-                    },
-                    {
-                      title: t('rag.col.rawScores'),
-                      dataIndex: 'rank_scores',
-                      width: 180,
-                      render: (rs: Record<string, number>) =>
-                        Object.entries(rs).map(([k, v]) => <Tag key={k}>{k}: {v}</Tag>),
-                    },
-                  ] as const)
-                : [
-                    {
-                      title: t('rag.col.ref'),
-                      dataIndex: 'reference_id',
-                      width: 70,
-                      render: (v: string | null) => v ?? '—',
-                    },
-                  ]),
-              { title: t('rag.col.content'), dataIndex: 'content', ellipsis: true },
-            ]}
-          />
-          {unified.entities && unified.entities.length > 0 && (
-            <Card size="small" type="inner" title={t('rag.entities', { n: unified.entities.length })}>
-              <Space wrap>
-                {unified.entities.map((e, i) => (
-                  <Tag key={i} color="blue">
-                    {e.entity_name}
-                    {e.entity_type ? ` · ${e.entity_type}` : ''}
-                  </Tag>
+
+          {/* 命中片段：卡片流 */}
+          <Card size="small" title={t('rag.hitsTitle')}>
+            {unified.hits.length === 0 ? (
+              <Empty description={t('common.none')} />
+            ) : (
+              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                {unified.hits.map((h, i) => (
+                  <Card
+                    key={i}
+                    size="small"
+                    title={
+                      <Space size={8} wrap>
+                        <span style={{ fontWeight: 600 }}>#{i + 1}</span>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {h.source ?? h.chunk_id ?? h.reference_id ?? '—'}
+                        </Typography.Text>
+                        {unified.provider === 'native' && h.score != null && (
+                          <Tag>{t('rag.col.score')}: {h.score.toFixed(4)}</Tag>
+                        )}
+                        {unified.provider === 'native' && h.rank_scores &&
+                          Object.entries(h.rank_scores).map(([k, v]) => (
+                            <Tag key={k} style={{ fontSize: 12 }}>{k}: {v}</Tag>
+                          ))}
+                      </Space>
+                    }
+                  >
+                    <Typography.Paragraph style={{ margin: 0, fontSize: 13, whiteSpace: 'pre-wrap' }}>
+                      {h.content}
+                    </Typography.Paragraph>
+                  </Card>
                 ))}
               </Space>
+            )}
+          </Card>
+
+          {unified.entities && unified.entities.length > 0 && (
+            <Card size="small" title={t('rag.entities', { n: unified.entities.length })}>
+              <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                <Space wrap style={{ flex: 1, minWidth: 240 }}>
+                  {unified.entities.map((e, i) => (
+                    <EntityTag key={i} type={e.entity_type} name={e.entity_name} />
+                  ))}
+                </Space>
+                <div style={{ width: 240, flexShrink: 0 }}>
+                  <GraphLegendCard typeCounts={entityTypeCounts()} legendTitle={t('rag.legendTitle')} />
+                </div>
+              </div>
             </Card>
           )}
           {unified.relations && unified.relations.length > 0 && (
-            <Card size="small" type="inner" title={t('rag.relations', { n: unified.relations.length })}>
+            <Card size="small" title={t('rag.relations', { n: unified.relations.length })}>
               <Table
                 rowKey={(_, i) => String(i)}
                 size="small"
@@ -324,8 +341,33 @@ export default function RagPlayground() {
               />
             </Card>
           )}
+          {unified.entities && unified.entities.length > 0 && unified.relations && unified.relations.length > 0 && (
+            <Card size="small" title={t('rag.graphView')}>
+              <GraphCanvas
+                height={300}
+                data={{
+                  nodes: unified.entities.map((e) => ({
+                    id: e.entity_name,
+                    labels: [e.entity_name],
+                    entity_type: e.entity_type,
+                    description: e.description,
+                    degree: null,
+                  })),
+                  edges: unified.relations.map((r, i) => ({
+                    id: String(i),
+                    source: r.src_id,
+                    target: r.tgt_id,
+                    description: r.description,
+                    keywords: r.keywords,
+                    weight: null,
+                  })),
+                  is_truncated: false,
+                }}
+              />
+            </Card>
+          )}
           {unified.context && (
-            <Card size="small" type="inner" title={t('rag.contextTitle')}>
+            <Card size="small" title={t('rag.contextTitle')}>
               <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 12, maxHeight: 240, overflow: 'auto' }}>
                 {unified.context}
               </Typography.Paragraph>
@@ -333,7 +375,7 @@ export default function RagPlayground() {
           )}
           {unified.provider === 'lightrag' && (
             <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
-              LightRAG 命中不带 native chunk_id 与分数量纲——协议中这些字段为空是诚实缺失，不与 Native 分数直接比较。
+              {t('rag.lightragNote')}
             </Typography.Paragraph>
           )}
         </>
@@ -370,11 +412,13 @@ export default function RagPlayground() {
             ]}
           />
           <Card size="small" title={t('rag.overlap')}>
-            {Object.entries(compare.overlap).map(([k, v]) => (
-              <Tag key={k}>
-                {k}: {v as number}
-              </Tag>
-            ))}
+            <Row gutter={12} wrap>
+              {Object.entries(compare.overlap).map(([k, v]) => (
+                <div key={k} style={{ minWidth: 150, flex: '0 1 180px' }}>
+                  <StatTile label={k} value={v as number} />
+                </div>
+              ))}
+            </Row>
           </Card>
         </>
       )}
@@ -405,7 +449,7 @@ export default function RagPlayground() {
                     {v.warnings[0].slice(0, 60)}
                   </Typography.Text>
                 ) : (
-                  <Tag color="green">ok</Tag>
+                  <StatusBadge status="ok" text="ok" />
                 ),
             },
             { title: t('rag.col.hitCount'), render: (_, [, v]) => v.hits.length, width: 80 },
@@ -424,11 +468,13 @@ export default function RagPlayground() {
       )}
       {unifiedCompare && (
         <Card size="small" title={t('rag.nativeOverlap')}>
-          {Object.entries(unifiedCompare.native_overlap).map(([k, v]) => (
-            <Tag key={k}>
-              {k}: {v}
-            </Tag>
-          ))}
+          <Row gutter={12} wrap>
+            {Object.entries(unifiedCompare.native_overlap).map(([k, v]) => (
+              <div key={k} style={{ minWidth: 150, flex: '0 1 180px' }}>
+                <StatTile label={k} value={v} />
+              </div>
+            ))}
+          </Row>
         </Card>
       )}
       {unifiedCompare && (
@@ -439,19 +485,163 @@ export default function RagPlayground() {
     </Space>
   )
 
+  // 右侧检索设置侧卡（仅检索 tab 显示）
+  const settingsCard = (
+    <SettingsSideCard title={t('rag.settings')} width={280}>
+      <Space orientation="vertical" size={14} style={{ width: '100%' }}>
+        <div>
+          <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
+            {t('rag.engineLabel')}
+          </Typography.Text>
+          <Radio.Group
+            block
+            value={provider}
+            onChange={(e) => {
+              const p = e.target.value as 'native' | 'lightrag'
+              setProvider(p)
+              setMode(p === 'native' ? 'hybrid' : 'local')
+            }}
+            optionType="button"
+            buttonStyle="solid"
+            options={[
+              { value: 'native', label: 'Native RAG' },
+              { value: 'lightrag', label: 'LightRAG' },
+            ]}
+          />
+        </div>
+
+        <div>
+          <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
+            {t('rag.modeLabel')}
+          </Typography.Text>
+          {provider === 'native' ? (
+            <Radio.Group
+              value={mode}
+              onChange={(e) => setMode(e.target.value)}
+              optionType="button"
+              style={{ width: '100%' }}
+              options={NATIVE_MODES.map((m) => ({ value: m, label: m }))}
+            />
+          ) : (
+            <Select value={mode} onChange={setMode} style={{ width: '100%' }} options={LIGHTRAG_MODES} />
+          )}
+          {nonDefaultMode && (
+            <Typography.Text style={{ fontSize: 12, color: colorWarning, display: 'block', marginTop: 6 }}>
+              ⚠ {t('rag.nonDefaultMode')}
+            </Typography.Text>
+          )}
+        </div>
+
+        <div>
+          <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
+            top_k
+          </Typography.Text>
+          <InputNumber
+            min={1}
+            max={20}
+            value={topK}
+            onChange={(v) => setTopK(v ?? DEFAULT_TOP_K)}
+            style={{ width: '100%' }}
+            suffix={
+              <Tooltip title={t('rag.resetDefault')}>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<UndoOutlined />}
+                  onClick={() => setTopK(DEFAULT_TOP_K)}
+                />
+              </Tooltip>
+            }
+          />
+        </div>
+
+        {provider === 'native' && (
+          <>
+            <Checkbox checked={rewrite} onChange={(e) => setRewrite(e.target.checked)}>
+              {t('rag.rewriteLabel')}
+            </Checkbox>
+            <div>
+              <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
+                {t('rag.rerankLabel')}
+              </Typography.Text>
+              <Select
+                value={rerankMode}
+                onChange={setRerankMode}
+                style={{ width: '100%' }}
+                options={[
+                  { value: 'on', label: t('rag.deterministic') },
+                  { value: 'api', label: t('rag.apiRerank') },
+                  { value: 'off', label: t('rag.noRerank') },
+                ]}
+              />
+            </div>
+          </>
+        )}
+      </Space>
+    </SettingsSideCard>
+  )
+
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        RAG Playground
-      </Typography.Title>
-      {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
-      <Tabs
-        items={[
-          { key: 'index', label: t('rag.tab.index'), children: indexTab },
-          { key: 'search', label: t('rag.tab.search'), children: searchTab },
-          { key: 'compare', label: t('rag.tab.compare'), children: compareTab },
-        ]}
+      <PageHeader
+        title="RAG Playground"
+        description={t('rag.desc')}
+        extra={
+          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+            {t('common.refresh')}
+          </Button>
+        }
       />
+      {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
+
+      <div style={{ display: 'flex', gap: 16, alignItems: 'stretch' }}>
+        {/* 左主列：对话式检索结果区 + 索引/对照 tabs */}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {/* 用户查询气泡：检索 tab 时置于结果上方（对话式） */}
+          {activeTab === 'search' && unified && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+              <div
+                style={{
+                  background: colorPrimary,
+                  color: colorTextLightSolid,
+                  borderRadius: borderRadiusLG,
+                  borderBottomRightRadius: 4,
+                  padding: '8px 14px',
+                  maxWidth: '70%',
+                  fontSize: 13,
+                  wordBreak: 'break-word',
+                }}
+              >
+                {query}
+              </div>
+            </div>
+          )}
+          {activeTab === 'search' && unified && (
+            <div
+              style={{
+                background: colorBgLayout,
+                border: `1px solid ${colorBorderSecondary}`,
+                borderRadius: borderRadiusLG,
+                padding: 12,
+                marginBottom: 16,
+              }}
+            >
+              {searchTab}
+            </div>
+          )}
+          <Tabs
+            activeKey={activeTab}
+            onChange={setActiveTab}
+            items={[
+              { key: 'index', label: t('rag.tab.index'), children: activeTab === 'index' ? indexTab : null },
+              { key: 'search', label: t('rag.tab.search'), children: null },
+              { key: 'compare', label: t('rag.tab.compare'), children: activeTab === 'compare' ? compareTab : null },
+            ]}
+          />
+        </div>
+        {/* 右侧：检索设置（仅检索 tab） */}
+        {activeTab === 'search' && settingsCard}
+      </div>
     </Space>
   )
 }

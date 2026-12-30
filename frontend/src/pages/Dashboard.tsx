@@ -1,7 +1,10 @@
-import { Alert, Card, Col, Row, Space, Statistic, Steps, Tag, Typography } from 'antd'
+import { Alert, Card, Col, Row, Space, Steps } from 'antd'
 import { useEffect, useState } from 'react'
 
 import { api, errorText } from '../api/client'
+import PageHeader from '../components/PageHeader'
+import StatTile from '../components/StatTile'
+import StatusBadge from '../components/StatusBadge'
 import { useT } from '../i18n'
 import { useAppStore } from '../stores/useAppStore'
 import type { DocSummary } from '../types'
@@ -28,14 +31,7 @@ export default function Dashboard() {
 
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <div>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          {t('menu.overview')}
-        </Typography.Title>
-        <Typography.Text type="secondary">
-          {t('dashboard.tagline')}
-        </Typography.Text>
-      </div>
+      <PageHeader title={t('menu.overview')} description={t('dashboard.tagline')} />
 
       {available === 0 && (
         <Alert
@@ -47,46 +43,40 @@ export default function Dashboard() {
       )}
       {error && <Alert type="error" showIcon message={error} />}
 
-      <Row gutter={16}>
-        <Col span={6}>
-          <Card>
-            <Statistic title={t('dashboard.stat.docs')} value={docs?.length ?? '—'} />
-          </Card>
+      <Row gutter={[12, 12]}>
+        <Col xs={12} md={6}>
+          <StatTile label={t('dashboard.stat.docs')} value={docs?.length ?? '—'} />
         </Col>
-        <Col span={6}>
-          <Card>
-            <Statistic title={t('dashboard.stat.chunks')} value={docs ? chunks : '—'} />
-          </Card>
+        <Col xs={12} md={6}>
+          <StatTile label={t('dashboard.stat.chunks')} value={docs ? chunks : '—'} />
         </Col>
-        <Col span={6}>
-          <Card>
-            <Statistic title={t('dashboard.models')} value={available} suffix={`/ ${models.length || '—'}`} />
-          </Card>
+        <Col xs={12} md={6}>
+          <StatTile label={t('dashboard.models')} value={available} suffix={`/ ${models.length || '—'}`} />
         </Col>
-        <Col span={6}>
-          <Card>
-            <Statistic title={t('dashboard.stat.failed')} value={docs ? failed : '—'} valueStyle={{ color: failed ? '#cf1322' : undefined }} />
-          </Card>
+        <Col xs={12} md={6}>
+          <StatTile label={t('dashboard.stat.failed')} value={docs ? failed : '—'} tone={failed ? 'error' : 'default'} />
         </Col>
       </Row>
 
-      <Card title={t('dashboard.pipeline')}>
+      <Card size="small" title={t('dashboard.pipeline')}>
         <Steps
           size="small"
           current={docs?.length ? 3 : 0}
-          items={(locale === 'zh' ? PIPELINE_ZH : PIPELINE_EN).map((t) => ({ title: t }))}
+          items={(locale === 'zh' ? PIPELINE_ZH : PIPELINE_EN).map((label) => ({ title: label }))}
         />
       </Card>
 
-      <Card title={t('dashboard.modelRoute')}>
+      <Card size="small" title={t('dashboard.modelRoute')}>
         {models.length === 0 && !error ? (
-          <Typography.Text type="secondary">{t('common.loading')}</Typography.Text>
+          <Alert type="info" showIcon message={t('common.loading')} />
         ) : (
-          <Space wrap>
+          <Space wrap size={16}>
             {models.map((m) => (
-              <Tag key={m.name} color={m.available ? 'green' : 'default'}>
-                {m.name} · {m.provider}
-              </Tag>
+              <StatusBadge
+                key={m.name}
+                status={m.available ? 'available' : 'noKey'}
+                text={`${m.name} · ${m.provider}`}
+              />
             ))}
           </Space>
         )}

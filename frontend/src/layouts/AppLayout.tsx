@@ -1,22 +1,34 @@
-import { ApartmentOutlined, AppstoreOutlined, BarChartOutlined, BugOutlined, CloudUploadOutlined, ExperimentOutlined, GlobalOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons'
-import { Alert, Button, Layout, Menu, Typography, theme } from 'antd'
+import {
+  ApartmentOutlined,
+  AppstoreOutlined,
+  BarChartOutlined,
+  BugOutlined,
+  CloudUploadOutlined,
+  ExperimentOutlined,
+  GlobalOutlined,
+  SafetyCertificateOutlined,
+  SearchOutlined,
+  SunOutlined,
+  MoonOutlined,
+} from '@ant-design/icons'
+import { Alert, Button, Layout, Menu, Tooltip, Typography, theme } from 'antd'
 import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 
 import { useLocaleStore, useT } from '../i18n'
 import { useAppStore } from '../stores/useAppStore'
-
-// 后续阶段的模块：先占位，点击提示「规划中」
-
+import { useThemeStore } from '../stores/useThemeStore'
 
 export default function AppLayout() {
   const {
-    token: { colorBgContainer },
+    token: { colorBgContainer, colorBgLayout, colorBorderSecondary, colorTextSecondary, colorSuccess, colorError },
   } = theme.useToken()
   const location = useLocation()
   const healthy = useAppStore((s) => s.healthy)
   const { t, locale } = useT()
   const setLocale = useLocaleStore((s) => s.setLocale)
+  const mode = useThemeStore((s) => s.mode)
+  const toggleMode = useThemeStore((s) => s.toggleMode)
 
   useEffect(() => {
     useAppStore.getState().checkHealth()
@@ -28,26 +40,21 @@ export default function AppLayout() {
   const activeKey = '/' + (location.pathname.split('/')[1] ?? '')
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Layout.Sider width={232} theme="light">
-        <div style={{ padding: '20px 20px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <Layout style={{ minHeight: '100vh', background: colorBgLayout }}>
+      <Layout.Sider
+        width={232}
+        style={{ background: colorBgContainer, borderRight: `1px solid ${colorBorderSecondary}` }}
+      >
+        <div style={{ padding: '20px 20px 4px' }}>
           <Typography.Title level={4} style={{ margin: 0 }}>
             CogniGraph
           </Typography.Title>
-          <Button
-            size="small"
-            type="text"
-            icon={<GlobalOutlined />}
-            onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}
-            title={locale === 'zh' ? 'Switch to English' : '切换到中文'}
-          >
-            {locale === 'zh' ? 'EN' : '中'}
-          </Button>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            Understand · Reason · Execute
+          </Typography.Text>
         </div>
-        <Typography.Text type="secondary" style={{ fontSize: 12, padding: '0 20px' }}>
-          Understand · Reason · Execute
-        </Typography.Text>
         <Menu
+          style={{ background: colorBgContainer, borderInlineEnd: 'none', marginTop: 12 }}
           mode="inline"
           selectedKeys={[activeKey]}
           items={[
@@ -92,28 +99,70 @@ export default function AppLayout() {
               icon: <SearchOutlined />,
               label: <NavLink to="/rag">{t('menu.rag')}</NavLink>,
             },
-            {
-              type: 'divider',
-            },
           ]}
         />
       </Layout.Sider>
-      <Layout>
-        <Layout.Content
+      <Layout style={{ background: colorBgLayout }}>
+        <Layout.Header
           style={{
-            padding: 24,
+            height: 52,
+            lineHeight: '52px',
+            padding: '0 24px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
             background: colorBgContainer,
-            overflow: 'auto',
-            maxHeight: '100vh',
+            borderBottom: `1px solid ${colorBorderSecondary}`,
+            position: 'sticky',
+            top: 0,
+            zIndex: 10,
           }}
         >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Tooltip
+              title={healthy === true ? t('layout.healthy') : healthy === false ? t('layout.unhealthy') : t('layout.checking')}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  display: 'inline-block',
+                  background: healthy === true ? colorSuccess : healthy === false ? colorError : colorTextSecondary,
+                }}
+              />
+            </Tooltip>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t('layout.backendStatus')}
+            </Typography.Text>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Tooltip title={mode === 'dark' ? t('layout.toLight') : t('layout.toDark')}>
+              <Button
+                type="text"
+                icon={mode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
+                onClick={toggleMode}
+              />
+            </Tooltip>
+            <Button
+              size="middle"
+              type="text"
+              icon={<GlobalOutlined />}
+              onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}
+              title={locale === 'zh' ? 'Switch to English' : '切换到中文'}
+            >
+              {locale === 'zh' ? 'EN' : '中'}
+            </Button>
+          </div>
+        </Layout.Header>
+        <Layout.Content style={{ padding: 24, overflow: 'auto' }}>
           {healthy === false && (
             <Alert
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message="无法连接后端"
-              description="请确认后端已在 8000 端口启动（backend 目录执行 uv run uvicorn app.main:app --reload）。"
+              message={t('layout.downTitle')}
+              description={t('layout.downDesc')}
             />
           )}
           <Outlet />

@@ -259,6 +259,37 @@ export const ragApi = {
       `/api/rag/graph/indexes/${encodeURIComponent(name)}/build`,
       json(body ?? {}),
     ),
+  graphData: (name: string, params?: { label?: string; max_depth?: number; max_nodes?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.label) qs.set('label', params.label)
+    if (params?.max_depth != null) qs.set('max_depth', String(params.max_depth))
+    if (params?.max_nodes != null) qs.set('max_nodes', String(params.max_nodes))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<GraphData>(`/api/rag/graph/indexes/${encodeURIComponent(name)}/graph${suffix}`)
+  },
+}
+
+export interface GraphNodeDatum {
+  id: string
+  labels: string[]
+  entity_type: string | null
+  description: string | null
+  degree: number | null
+}
+
+export interface GraphEdgeDatum {
+  id: string
+  source: string
+  target: string
+  description: string | null
+  keywords: string | null
+  weight: number | null
+}
+
+export interface GraphData {
+  nodes: GraphNodeDatum[]
+  edges: GraphEdgeDatum[]
+  is_truncated: boolean
 }
 
 // ---- 风险评审（PRD 首期业务场景） ----

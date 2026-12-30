@@ -2,8 +2,11 @@ import { App as AntApp, ConfigProvider } from 'antd'
 import enUS from 'antd/locale/en_US'
 import zhCN from 'antd/locale/zh_CN'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { useEffect } from 'react'
 
 import { useLocaleStore } from './i18n'
+import { useThemeStore } from './stores/useThemeStore'
+import { themeConfigFor } from './theme'
 
 import AppLayout from './layouts/AppLayout'
 import SupervisorStudio from './pages/SupervisorStudio'
@@ -18,8 +21,12 @@ import RagPlayground from './pages/RagPlayground'
 
 export default function App() {
   const locale = useLocaleStore((s) => s.locale)
+  const mode = useThemeStore((s) => s.mode)
+  useEffect(() => {
+    document.body.dataset.theme = mode
+  }, [mode])
   return (
-    <ConfigProvider locale={locale === 'zh' ? zhCN : enUS}>
+    <ConfigProvider locale={locale === 'zh' ? zhCN : enUS} theme={themeConfigFor(mode)}>
       <AntApp>
         <BrowserRouter>
           <Routes>

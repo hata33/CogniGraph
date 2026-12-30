@@ -1,7 +1,7 @@
 /**
  * Evaluation Lab（独立评估工作台）
  *
- * 数据集（创建 / 合成 / 删除）→ {t('eval.run')}（RAG 三模式对照）→ 结果详情（含归因与人工复核）→ 实验对比
+ * 数据集（创建 / 合成 / 删除）→ {t('eval.run')}（RAG 三模式对照）→ 结果详情（总览 StatTiles + 逐例 ScoreBadge）→ 实验对比
  */
 
 import { CheckOutlined, CloseOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons'
@@ -19,16 +19,21 @@ import {
   Radio,
   Select,
   Space,
-  Statistic,
   Table,
   Tabs,
   Tag,
   Typography,
+  theme,
 } from 'antd'
 import { App as AntApp } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 
 import { evalApi, evalVersionApi, errorText, providerApi } from '../api/client'
+import PageHeader from '../components/PageHeader'
+import ScoreBadge from '../components/ScoreBadge'
+import StatTile from '../components/StatTile'
+import StatusBadge from '../components/StatusBadge'
 import { useT } from '../i18n'
 import { useLocaleStore } from '../i18n/locale'
 import { zh as zhDict } from '../i18n/zh'
@@ -74,17 +79,16 @@ function rates(row: EvaluationRates & { pass_rate: number }) {
   )
 }
 
-function verdict(row: CaseResult) {
-  const state = row.status ?? (row.passed ? 'passed' : 'failed')
-  const reason = row.error || row.scores.filter(s => s.passed == null).map(s =>
-    [s.evaluator, s.detail.error ?? s.detail.skipped ?? s.detail.status ?? tr('eval.unscored')].join(' ')
-  ).join(' · ')
-  return <div>
-    <Tag color={state === 'passed' ? 'green' : state === 'failed' || state === 'error' ? 'red' : 'orange'}>
-      {(useLocaleStore.getState().locale === 'en' ? statusLabelsEn : statusLabelsZh)[state]}
-    </Tag>
-    {reason && <div>{reason}</div>}
-  </div>
+/** 评分 detail 里可能携带 threshold / reason 等字段，如实读取，缺省不虚构 */
+function scoreThreshold(s: { detail: Record<string, unknown> }): number | null {
+  const v = s.detail.threshold
+  return typeof v === 'number' ? v : null
+}
+
+function scoreReason(s: { detail: Record<string, unknown> }): string {
+  const d = s.detail
+  const raw = d.reason ?? d.error ?? d.skipped ?? d.status
+  return raw == null ? '' : String(raw)
 }
 
 const ATTR_COLORS: Record<string, string> = {
@@ -101,6 +105,7 @@ const ATTR_COLORS: Record<string, string> = {
 export default function EvaluationLab() {
   const { t } = useT()
   const { message } = AntApp.useApp()
+  const { token } = theme.useToken()
   const [error, setError] = useState<string | null>(null)
   const [datasets, setDatasets] = useState<EvalDataset[]>([])
   const [experiments, setExperiments] = useState<EvalExperimentSummary[]>([])
@@ -119,6 +124,7 @@ export default function EvaluationLab() {
 
   // 详情 / 对比
   const [detail, setDetail] = useState<EvalExperimentDetail | null>(null)
+  const [caseDetail, setCaseDetail] = useState<CaseResult | null>(null)
   const [compareSel, setCompareSel] = useState<string[]>([])
   const [compare, setCompare] = useState<CompareResult | null>(null)
   const [editing, setEditing] = useState<EvalDataset | null>(null)
@@ -193,7 +199,13 @@ export default function EvaluationLab() {
     wrap(async () => {
       if (!detail) return
       await evalApi.humanReview(detail.experiment_id, caseId, passed, 'lab')
-      setDetail(await evalApi.experiment(detail.experiment_id))
+      const fresh = await evalApi.experiment(detail.experiment_id)
+      setDetail(fresh)
+      // 抽屉打开时同步刷新该用例，避免陈旧判定
+      if (caseDetail) {
+        const updated = fresh.result.case_results.find((c) => c.case_id === caseDetail.case_id)
+        if (updated) setCaseDetail(updated)
+      }
     })
 
   const doCompare = () =>
@@ -215,6 +227,54 @@ export default function EvaluationLab() {
       setEditing(null)
       await load()
     })
+
+  /** 状态分布：只展示 API 返回的 status_counts，不做任何推断 */
+  const statusDistTags = (counts: Record<EvaluationStatus, number>) => (
+    <Space size={4} wrap>
+      {(Object.keys(statusLabelsZh) as EvaluationStatus[]).map((key) => {
+        const tone =
+          key === 'passed' ? token.colorSuccess
+          : key === 'failed' || key === 'error' ? token.colorError
+          : key === 'partial' ? token.colorWarning
+          : token.colorTextSecondary
+        return counts[key] ? (
+          <Tag key={key} style={{ color: tone, borderColor: tone }}>{statusLabelsZh[key]} {counts[key]}</Tag>
+        ) : null
+      })}
+    </Space>
+  )
+
+  const humanReviewCell = (r: CaseResult, compact = false) =>
+    r.human_passed == null ? (
+      <Space size={4}>
+        <Button size="small" icon={<CheckOutlined />} onClick={() => review(r.case_id, true)}>{compact ? '' : t('eval.correct')}</Button>
+        <Button size="small" danger icon={<CloseOutlined />} onClick={() => review(r.case_id, false)}>{compact ? '' : t('eval.wrong')}</Button>
+      </Space>
+    ) : (
+      <Tag style={r.human_passed
+        ? { color: token.colorSuccess, borderColor: token.colorSuccess }
+        : { color: token.colorError, borderColor: token.colorError }}>
+        {r.human_passed ? t('eval.humanYes') : t('eval.humanNo')}
+      </Tag>
+    )
+
+  const verdictCell = (row: CaseResult) => {
+    const state = row.status ?? (row.passed ? 'passed' : 'failed')
+    const reason = row.error || row.scores.filter(s => s.passed == null).map(s =>
+      [s.evaluator, s.detail.error ?? s.detail.skipped ?? s.detail.status ?? tr('eval.unscored')].join(' ')
+    ).join(' · ')
+    return (
+      <div>
+        <StatusBadge
+          status={state}
+          text={(useLocaleStore.getState().locale === 'en' ? statusLabelsEn : statusLabelsZh)[state]}
+        />
+        {reason && (
+          <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{reason}</Typography.Text></div>
+        )}
+      </div>
+    )
+  }
 
   const datasetsTab = (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
@@ -273,61 +333,63 @@ export default function EvaluationLab() {
             ),
           },
         ]}
-        locale={{ emptyText: <Empty description="Synthesize or create a dataset first" /> }}
+        locale={{ emptyText: <Empty description={t('eval.empty.datasets')} /> }}
       />
     </Space>
   )
 
   const runTab = (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-      <Space wrap>
-        <Select
-          placeholder={t('eval.pickDataset')}
-          style={{ width: 220 }}
-          value={runDataset}
-          onChange={setRunDataset}
-          options={datasets.map((d) => ({ value: d.dataset_id, label: `${d.name} (${d.case_count ?? d.cases?.length ?? '?'} cases)` }))}
-        />
-        <Input placeholder={t('eval.labelPh')} value={runLabel} onChange={(e) => setRunLabel(e.target.value)} style={{ width: 180 }} />
-        <Select
-          value={provider}
-          onChange={(v) => setProvider(v)}
-          style={{ width: 200 }}
-          options={providers.map((p) => ({
-            value: p.provider as 'native' | 'deepeval',
-            label: p.provider === 'native' ? t('eval.nativeProvider') : `DeepEval${p.deepeval_version ? ` ${p.deepeval_version}` : ''}`,
-            disabled: false,
-          }))}
-        />
-        {provider === 'native' ? (
-          <>
-            <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} options={[
-              { value: 'bm25', label: 'BM25' },
-              { value: 'vector', label: t('eval.vector') },
-              { value: 'hybrid', label: 'Hybrid' },
-            ]} optionType="button" />
-            <span>top_k</span>
-            <InputNumber min={1} max={10} value={topK} onChange={(v) => setTopK(v ?? 3)} />
-            <Select value={metric} onChange={setMetric} style={{ width: 130 }} options={[
-              { value: 'recall', label: 'Recall@K' },
-              { value: 'mrr', label: 'MRR' },
-              { value: 'precision', label: 'Precision@K' },
-              { value: 'ndcg', label: 'NDCG@K' },
-            ]} />
-          </>
-        ) : (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t('eval.deepevalNote')}
-          </Typography.Text>
-        )}
-        <Radio.Group value={useJudge ? 'on' : 'off'} onChange={(e) => setUseJudge(e.target.value === 'on')} options={[
-          { value: 'off', label: t('eval.detOnly') },
-          { value: 'on', label: t('eval.withJudge') },
-        ]} optionType="button" />
-        <Button type="primary" loading={busy} disabled={!runDataset} onClick={run}>
-          {t('eval.run')}
-        </Button>
-      </Space>
+      <Card size="small" title={t('eval.run')}>
+        <Space wrap size={8}>
+          <Select
+            placeholder={t('eval.pickDataset')}
+            style={{ width: 220 }}
+            value={runDataset}
+            onChange={setRunDataset}
+            options={datasets.map((d) => ({ value: d.dataset_id, label: `${d.name} (${d.case_count ?? d.cases?.length ?? '?'} cases)` }))}
+          />
+          <Input placeholder={t('eval.labelPh')} value={runLabel} onChange={(e) => setRunLabel(e.target.value)} style={{ width: 180 }} />
+          <Select
+            value={provider}
+            onChange={(v) => setProvider(v)}
+            style={{ width: 200 }}
+            options={providers.map((p) => ({
+              value: p.provider as 'native' | 'deepeval',
+              label: p.provider === 'native' ? t('eval.nativeProvider') : `DeepEval${p.deepeval_version ? ` ${p.deepeval_version}` : ''}`,
+              disabled: false,
+            }))}
+          />
+          {provider === 'native' ? (
+            <>
+              <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} options={[
+                { value: 'bm25', label: 'BM25' },
+                { value: 'vector', label: t('eval.vector') },
+                { value: 'hybrid', label: 'Hybrid' },
+              ]} optionType="button" />
+              <span>top_k</span>
+              <InputNumber min={1} max={10} value={topK} onChange={(v) => setTopK(v ?? 3)} />
+              <Select value={metric} onChange={setMetric} style={{ width: 130 }} options={[
+                { value: 'recall', label: 'Recall@K' },
+                { value: 'mrr', label: 'MRR' },
+                { value: 'precision', label: 'Precision@K' },
+                { value: 'ndcg', label: 'NDCG@K' },
+              ]} />
+            </>
+          ) : (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t('eval.deepevalNote')}
+            </Typography.Text>
+          )}
+          <Radio.Group value={useJudge ? 'on' : 'off'} onChange={(e) => setUseJudge(e.target.value === 'on')} options={[
+            { value: 'off', label: t('eval.detOnly') },
+            { value: 'on', label: t('eval.withJudge') },
+          ]} optionType="button" />
+          <Button type="primary" loading={busy} disabled={!runDataset} onClick={run}>
+            {t('eval.run')}
+          </Button>
+        </Space>
+      </Card>
       <Table
         rowKey="experiment_id"
         size="small"
@@ -343,7 +405,7 @@ export default function EvaluationLab() {
           { title: t('eval.col.mean'), dataIndex: 'mean_score', render: (v: number, row) => row.eval_coverage === 0 ? '—' : v, width: 80 },
           { title: 'Case', dataIndex: 'n_cases', width: 60 },
         ]}
-        locale={{ emptyText: <Empty description="Run an experiment to see records here" /> }}
+        locale={{ emptyText: <Empty description={t('eval.empty.experiments')} /> }}
       />
       <Typography.Text type="secondary">
         {t('eval.availableEvaluators')}：{evaluators.map((e) => e.type).join(' · ') || '—'}
@@ -375,12 +437,54 @@ export default function EvaluationLab() {
     </Space>
   )
 
+  /** 实验详情 · Tab 1 总览：StatTiles 只展示 API 返回的字段 */
+  const detailOverview = detail && (() => {
+    const r = detail.result
+    const tiles: { label: string; value: ReactNode; suffix?: string; tone?: 'default' | 'success' | 'warning' | 'error' }[] = [
+      {
+        label: t('eval.stat.meanScore'),
+        value: r.eval_coverage === 0 ? t('eval.na') : r.mean_score.toFixed(3),
+        tone: r.eval_coverage === 0 ? 'default' : r.mean_score >= 0.8 ? 'success' : r.mean_score >= 0.5 ? 'warning' : 'error',
+      },
+      { label: t('eval.stat.validPassRate'), value: percent(r.valid_pass_rate) },
+      { label: t('eval.stat.coverage'), value: percent(r.eval_coverage) },
+      { label: t('eval.stat.p50'), value: r.latency_p50_ms, suffix: 'ms' },
+      { label: t('eval.stat.p95'), value: r.latency_p95_ms, suffix: 'ms' },
+    ]
+    if (r.human_reviewed != null && r.human_reviewed > 0) {
+      tiles.push({ label: t('eval.stat.humanPass'), value: ((r.human_pass_rate ?? 0) * 100).toFixed(0) + '%', suffix: `(${t('eval.stat.reviewed', { n: r.human_reviewed })})` })
+    }
+    return (
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 12 }}>
+          {tiles.map((tile) => (
+            <StatTile key={tile.label} label={tile.label} value={tile.value} suffix={tile.suffix} tone={tile.tone} />
+          ))}
+        </div>
+        {r.status_counts && (
+          <Card size="small" title={<span style={{ fontSize: 13 }}>{t('eval.statusDist')}</span>}>
+            {statusDistTags(r.status_counts)}
+          </Card>
+        )}
+        <Card size="small" title={<span style={{ fontSize: 13 }}>{t('eval.perEvaluator')} / {t('eval.attrDist')}</span>}>
+          <Descriptions
+            size="small"
+            column={1}
+            items={[
+              { key: 'pe', label: t('eval.perEvaluator'), children: Object.entries(r.per_evaluator).map(([k, v]) => `${k}=${v.toFixed(3)}`).join('  ') || '—' },
+              { key: 'ac', label: t('eval.attrDist'), children: Object.entries(r.attribution_counts).map(([k, v]) => `${k}×${v}`).join('  ') || '—' },
+            ]}
+          />
+        </Card>
+        <Alert type="info" showIcon message={t('eval.humanNote')} />
+      </Space>
+    )
+  })()
+
   return (
-    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        Evaluation Lab
-      </Typography.Title>
-      {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
+    <div>
+      <PageHeader title="Evaluation Lab" description={t('eval.desc')} />
+      {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} style={{ marginBottom: 16 }} />}
       <Tabs
         items={[
           { key: 'datasets', label: t('eval.tab.datasets'), children: datasetsTab },
@@ -388,70 +492,127 @@ export default function EvaluationLab() {
         ]}
       />
 
-      {/* ---- 实验详情抽屉（含归因与人工复核） ---- */}
+      {/* ---- 实验详情弹窗：总览 + 逐例复核 ---- */}
       <Modal
         title={detail ? t('eval.expDetail', { id: detail.experiment_id }) : ''}
         open={detail != null}
-        onCancel={() => setDetail(null)}
+        onCancel={() => { setDetail(null); setCaseDetail(null) }}
         footer={null}
-        width={900}
+        width={920}
       >
         {detail && (
-          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            <Space size={24} wrap>
-              {rates(detail.result)}
-              <Statistic title={t('eval.col.mean')} value={detail.result.eval_coverage === 0 ? t('eval.na') : detail.result.mean_score.toFixed(3)} />
-              <Statistic title="P95" value={detail.result.latency_p95_ms} suffix="ms" />
-              {detail.result.human_reviewed != null && detail.result.human_reviewed > 0 && (
-                <Statistic title={t('eval.humanPassRate')} value={((detail.result.human_pass_rate ?? 0) * 100).toFixed(0) + '%'} suffix={`(${detail.result.human_reviewed} 例)`} />
-              )}
-            </Space>
-            <Descriptions
-              size="small"
-              column={2}
-              items={[
-                { key: 'pe', label: t('eval.perEvaluator'), children: Object.entries(detail.result.per_evaluator).map(([k, v]) => `${k}=${v.toFixed(3)}`).join('  ') || '—' },
-                { key: 'ac', label: t('eval.attrDist'), children: Object.entries(detail.result.attribution_counts).map(([k, v]) => `${k}×${v}`).join('  ') || '—' },
-              ]}
-            />
-            <Table
-              rowKey="case_id"
-              size="small"
-              pagination={{ pageSize: 10 }}
-              dataSource={detail.result.case_results}
-              columns={[
-                { title: 'Case', dataIndex: 'case_id', width: 100 },
-                {
-                  title: t('eval.machineVerdict'),
-                  width: 145,
-                  render: (_, row) => verdict(row),
-                },
-                {
-                  title: t('eval.humanReview'),
-                  width: 150,
-                  render: (_: unknown, r: CaseResult) =>
-                    r.human_passed == null ? (
-                      <Space size={4}>
-                        <Button size="small" icon={<CheckOutlined />} onClick={() => review(r.case_id, true)}>{t('eval.correct')}</Button>
-                        <Button size="small" danger icon={<CloseOutlined />} onClick={() => review(r.case_id, false)}>{t('eval.wrong')}</Button>
-                      </Space>
-                    ) : (
-                      <Tag color={r.human_passed ? 'green' : 'red'}>{r.human_passed ? t('eval.humanYes') : t('eval.humanNo')}</Tag>
-                    ),
-                },
-                {
-                  title: t('eval.attrDist'),
-                  width: 130,
-                  render: (_: unknown, r: CaseResult) =>
-                    r.attribution ? <Tag color={ATTR_COLORS[r.attribution.category] ?? 'default'}>{r.attribution.category}</Tag> : '—',
-                },
-                { title: t('eval.col.output'), dataIndex: 'output', ellipsis: true, render: (v: unknown) => <Typography.Text code style={{ fontSize: 12 }}>{JSON.stringify(v)?.slice(0, 60)}</Typography.Text> },
-              ]}
-            />
-            <Alert type="info" showIcon message={t('eval.humanNote')} />
-          </Space>
+          <Tabs
+            size="small"
+            items={[
+              { key: 'overview', label: t('eval.tab.overview'), children: detailOverview },
+              {
+                key: 'cases',
+                label: t('eval.tab.testCases'),
+                children: (
+                  <Table
+                    rowKey="case_id"
+                    size="small"
+                    pagination={{ pageSize: 10 }}
+                    dataSource={detail.result.case_results}
+                    onRow={(r) => ({ onClick: () => setCaseDetail(r), style: { cursor: 'pointer' } })}
+                    columns={[
+                      { title: 'Case', dataIndex: 'case_id', width: 100 },
+                      {
+                        title: t('eval.col.score'),
+                        width: 180,
+                        render: (_, row: CaseResult) => (
+                          <Space size={4} wrap>
+                            {row.scores.map((s) => (
+                              <ScoreBadge
+                                key={s.evaluator}
+                                metric={s.evaluator}
+                                score={s.value}
+                                threshold={scoreThreshold(s)}
+                                passed={s.passed}
+                              />
+                            ))}
+                          </Space>
+                        ),
+                      },
+                      {
+                        title: t('eval.machineVerdict'),
+                        width: 130,
+                        render: (_, row) => verdictCell(row),
+                      },
+                      {
+                        title: t('eval.humanReview'),
+                        width: 120,
+                        render: (_: unknown, r: CaseResult) => humanReviewCell(r),
+                      },
+                      {
+                        title: t('eval.attrDist'),
+                        width: 110,
+                        render: (_: unknown, r: CaseResult) =>
+                          r.attribution ? <Tag color={ATTR_COLORS[r.attribution.category] ?? 'default'}>{r.attribution.category}</Tag> : '—',
+                      },
+                      { title: t('eval.col.latency'), dataIndex: 'latency_ms', width: 80, render: (v: number) => `${v}ms` },
+                    ]}
+                  />
+                ),
+              },
+            ]}
+          />
         )}
       </Modal>
+
+      {/* ---- 用例详情抽屉：输入缺失时不虚构；输出、逐指标分数与 reason 原文、归因、人工复核 ---- */}
+      <Drawer
+        title={caseDetail ? t('eval.case.title', { id: caseDetail.case_id }) : ''}
+        open={caseDetail != null}
+        onClose={() => setCaseDetail(null)}
+        width={560}
+      >
+        {caseDetail && (
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            <Card size="small" title={<span style={{ fontSize: 13 }}>{t('eval.case.output')}</span>}>
+              <Typography.Text code style={{ fontSize: 12, wordBreak: 'break-all', whiteSpace: 'pre-wrap' }}>
+                {JSON.stringify(caseDetail.output, null, 2)}
+              </Typography.Text>
+            </Card>
+            {caseDetail.scores.map((s) => {
+              const reason = scoreReason(s)
+              return (
+                <Card
+                  key={s.evaluator}
+                  size="small"
+                  title={
+                    <Space size={8}>
+                      <span style={{ fontSize: 13 }}>{s.evaluator}</span>
+                      <ScoreBadge score={s.value} threshold={scoreThreshold(s)} passed={s.passed} />
+                    </Space>
+                  }
+                >
+                  <div style={{ fontSize: 12 }}>
+                    <Typography.Text type="secondary">{t('eval.case.reason')}：</Typography.Text>
+                    {reason
+                      ? <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{reason}</div>
+                      : <Typography.Text type="secondary">—</Typography.Text>}
+                  </div>
+                </Card>
+              )
+            })}
+            <Card size="small" title={<span style={{ fontSize: 13 }}>{t('eval.case.attribution')} / {t('eval.col.latency')}</span>}>
+              <Space size={12} wrap>
+                {caseDetail.attribution
+                  ? <Tag color={ATTR_COLORS[caseDetail.attribution.category] ?? 'default'}>{caseDetail.attribution.category}</Tag>
+                  : <Typography.Text type="secondary">—</Typography.Text>}
+                <Typography.Text type="secondary">{caseDetail.latency_ms}ms</Typography.Text>
+              </Space>
+              {caseDetail.attribution?.reason && (
+                <div style={{ marginTop: 8, fontSize: 12, whiteSpace: 'pre-wrap' }}>{caseDetail.attribution.reason}</div>
+              )}
+            </Card>
+            <Card size="small" title={<span style={{ fontSize: 13 }}>{t('eval.case.review')}</span>}>
+              {humanReviewCell(caseDetail, true)}
+            </Card>
+          </Space>
+        )}
+      </Drawer>
 
       {/* ---- 案例编辑抽屉 ---- */}
       <Drawer
@@ -475,6 +636,6 @@ export default function EvaluationLab() {
           style={{ fontFamily: 'monospace', fontSize: 12 }}
         />
       </Drawer>
-    </Space>
+    </div>
   )
 }

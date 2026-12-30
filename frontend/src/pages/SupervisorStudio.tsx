@@ -1,7 +1,9 @@
-import { Alert, Button, Card, Collapse, Empty, Input, InputNumber, Popconfirm, Progress, Select, Space, Switch, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Collapse, Empty, Input, InputNumber, Popconfirm, Progress, Select, Space, Switch, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
+import PageHeader from '../components/PageHeader'
+import StatusBadge from '../components/StatusBadge'
 import { useLocaleStore, useT } from '../i18n'
 
 type Spec = { id:string; role:string; task:string; criteria:string; depends_on:string[]; tools:string[] }
@@ -14,9 +16,8 @@ const statusLabels: Record<string, Record<string, string>> = {
   en: { planning: 'Planning', executing: 'Executing', synthesizing: 'Synthesizing', paused: 'Paused', completed: 'Completed', failed: 'Failed', incomplete: 'Incomplete', skipped: 'Dependency failed', waiting: 'Waiting', needs_review: 'Needs review', blocked: 'Blocked', exhausted: 'Rework exhausted' },
 }
 const live = (status:string) => ['planning','executing','synthesizing'].includes(status)
-function badge(status:string) {
-  const color = live(status) ? 'processing' : status==='completed' ? 'success' : ['waiting','paused'].includes(status) ? 'default' : 'warning'
-  return <Tag color={color}>{statusLabels[useLocaleStore.getState().locale][status] ?? status}</Tag>
+function statusText(status:string) {
+  return statusLabels[useLocaleStore.getState().locale][status] ?? status
 }
 async function api<T>(path:string, body?:unknown):Promise<T> {
   const res=await fetch(base+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -84,10 +85,13 @@ export default function SupervisorStudio() {
     } catch(e){setError(String(e))} finally{setBusy(false)}
   }
   return <div style={{maxWidth:1200,margin:'0 auto'}}>
-    <Typography.Title level={3}>{t('supervisor.title')}</Typography.Title>
-    <Typography.Paragraph type="secondary">{t('supervisor.desc')}</Typography.Paragraph>
-    <Card>
-      <Input.TextArea aria-label={t('supervisor.taskGoal')} rows={3} maxLength={6000} value={task} onChange={e=>setTask(e.target.value)} placeholder="例如：对比两种知识库检索方案，给出适用条件、风险和验证步骤" />
+    <PageHeader
+      title={t('supervisor.title')}
+      description={t('supervisor.desc')}
+      extra={<Button onClick={()=>{setError('');setRefresh(n=>n+1)}}>{t('common.refresh')}</Button>}
+    />
+    <Card size="small">
+      <Input.TextArea aria-label={t('supervisor.taskGoal')} rows={3} maxLength={6000} value={task} onChange={e=>setTask(e.target.value)} placeholder={t('supervisor.taskPlaceholder')} />
       <Space wrap style={{margin:'16px 0'}}>
         {t('supervisor.concurrency')} <InputNumber min={1} max={4} precision={0} value={limit} onChange={n=>setLimit(n??1)}/>
         {t('supervisor.verify')} <Switch checked={verify} onChange={setVerify}/>
@@ -97,40 +101,41 @@ export default function SupervisorStudio() {
       <Collapse ghost items={[{key:'plan',label:plan.trim()?t('supervisor.customPlan'):t('supervisor.autoPlanHint'),children:<>
         <Button type="link" onClick={()=>setPlan(JSON.stringify(example,null,2))}>{t('supervisor.loadExample')}</Button>
         <Button type="link" onClick={()=>setPlan('')}>{t('supervisor.autoPlan')}</Button>
-        <Input.TextArea aria-label={t('supervisor.planJson')} rows={8} value={plan} onChange={e=>setPlan(e.target.value)} placeholder="留空自动规划。每个成员的 tools 必须属于上方授权范围。"/>
+        <Input.TextArea aria-label={t('supervisor.planJson')} rows={8} value={plan} onChange={e=>setPlan(e.target.value)} placeholder={t('supervisor.planPlaceholder')}/>
       </>}]} />
     </Card>
-    <Space wrap style={{margin:'20px 0'}}>
+    <Space wrap style={{margin:'16px 0'}}>
       <Select style={{width:360}} placeholder={t('supervisor.recentRuns')} value={id??undefined} onChange={value=>{setError('');setParams({run:value})}}
-        options={history.map(h=>({value:h.id,label:new Date(h.updated).toLocaleString()+' · '+(statusLabels[useLocaleStore.getState().locale][h.status]??h.status)+' · '+h.task.slice(0,35)}))}/>
-      <Button onClick={()=>{setError('');setRefresh(n=>n+1)}}>{t('common.refresh')}</Button>
+        options={history.map(h=>({value:h.id,label:new Date(h.updated).toLocaleString()+' · '+statusText(h.status)+' · '+h.task.slice(0,35)}))}/>
     </Space>
     {error&&<Alert type="error" showIcon title={error}/>}
     {!current ? <Empty description={id?t('supervisor.loadingRun'):t('supervisor.emptyHint')}/> :
-      <Card title={<Space wrap>{badge(current.status)}{t('supervisor.attempt', { n: current.attempt })} · {done}/{specs.length} {t('supervisor.doneCount')}</Space>}>
+      <Card size="small" title={<Space wrap><StatusBadge status={current.status} text={statusText(current.status)}/>{t('supervisor.attempt', { n: current.attempt })} · {done}/{specs.length} {t('supervisor.doneCount')}</Space>}>
         <Typography.Paragraph>{current.task}</Typography.Paragraph>
         <Space wrap>
-          <Tag>{current.verify?t('supervisor.verifyOn'):t('supervisor.verifyOff')}</Tag>
-          {live(current.status) && <Popconfirm title={t('supervisor.pauseConfirm')} onConfirm={()=>submit('pause')}><Button disabled={busy}>暂停</Button></Popconfirm>}
+          <StatusBadge status={current.verify?'available':'unknown'} text={current.verify?t('supervisor.verifyOn'):t('supervisor.verifyOff')}/>
+          {live(current.status) && <Popconfirm title={t('supervisor.pauseConfirm')} onConfirm={()=>submit('pause')}><Button disabled={busy}>{t('supervisor.pause')}</Button></Popconfirm>}
           {['paused','failed','incomplete'].includes(current.status)&&<>
             <Button loading={busy} type="primary" onClick={()=>submit('resume')}>{t('supervisor.resume')}</Button>
             <Popconfirm title={t('supervisor.replanConfirm')} onConfirm={()=>submit('resume?replan=true')}><Button disabled={busy}>{t('supervisor.replan')}</Button></Popconfirm>
           </>}
         </Space>
         <Progress percent={specs.length?Math.round(done*100/specs.length):0} showInfo={false}/>
-        {current.error&&<Alert type="warning" title={current.error}/>}
+        {current.error&&<Alert type="warning" showIcon title={current.error}/>}
         {specs.length>0&&<Collapse items={specs.map(s=>{
           const result=current.workers[s.id]
           const status=result?.status??(current.status==='paused'?'paused':current.active?.includes(s.id)?'executing':'waiting')
-          return {key:s.id,label:<Space wrap>{badge(status)}<strong>{s.role}</strong> {s.id} {s.depends_on.length?'← '+s.depends_on.join(' + '):'· 独立任务'}</Space>,children:<>
+          return {key:s.id,label:<Space wrap><StatusBadge status={status} text={statusText(status)}/><strong>{s.role}</strong> {s.id} {s.depends_on.length?'← '+s.depends_on.join(' + '):'· '+t('supervisor.standalone')}</Space>,children:<>
             <p>{s.task}</p><p>{t('supervisor.criteria')}　{s.criteria}</p><p>{t('supervisor.allowedTools')}　{s.tools.join('、')||t('common.none')}</p>
             {result?.run_id&&<Typography.Text copyable>{result.run_id}</Typography.Text>}
             {result?.verification?.map((v,i)=><p key={i}>{t('supervisor.verdictN', { n: i + 1 })} · {v.decision} {v.issues.join('；')}</p>)}
-            {result?.error&&<Alert type="warning" title={result.error}/>}
+            {result?.error&&<Alert type="warning" showIcon title={result.error}/>}
             <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{result?.answer}</Typography.Paragraph>
           </>}
         })}/>}
-        {current.final_content&&<><Typography.Title level={4}>{t('supervisor.final')}</Typography.Title><Typography.Paragraph copyable style={{whiteSpace:'pre-wrap'}}>{current.final_content}</Typography.Paragraph></>}
+        {current.final_content&&<Card size="small" style={{marginTop:16}} title={t('supervisor.final')}>
+          <Typography.Paragraph copyable style={{whiteSpace:'pre-wrap',margin:0}}>{current.final_content}</Typography.Paragraph>
+        </Card>}
       </Card>}
   </div>
 }

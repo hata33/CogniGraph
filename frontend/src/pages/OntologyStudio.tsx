@@ -1,8 +1,8 @@
 /**
  * Ontology Studio（本体建模工作台）
  *
- * 本体 → 版本（draft 编辑 / published 只读 / 发布需过校验）→ 五个标签页：
- * 概念（含属性）、关系、规则、能力、证据（AI 抽取的人工审核入口）
+ * 本体 → 版本（draft 编辑 / published 只读 / 发布需过校验）→ 标签页：
+ * 版本治理 / 概念（含属性）/ 关系 / 规则 / 能力 / 校验 / Diff / AI 抽取 / 实例 / 证据审核
  * 版本 Diff 回答"改了什么"；校验失败 422 的 issues 直接高亮。
  */
 
@@ -10,12 +10,14 @@ import { App as AntApp } from 'antd'
 import {
   ApartmentOutlined,
   CheckOutlined,
+  CheckCircleOutlined,
   CloseOutlined,
   DeleteOutlined,
   DiffOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
+  WarningOutlined,
 } from '@ant-design/icons'
 import {
   Alert,
@@ -34,11 +36,14 @@ import {
   Tag,
   Tree,
   Typography,
+  theme,
 } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 
 import { api, ontologyApi, errorText } from '../api/client'
 import { useT } from '../i18n'
+import PageHeader from '../components/PageHeader'
+import { EntityTag } from '../components/EntityTag'
 import type {
   ConceptDetail,
   CapabilityDetail,
@@ -51,17 +56,9 @@ import type {
   InstanceDetail,
 } from '../types'
 
-const KIND_COLOR: Record<string, string> = {
-  entity: 'blue',
-  event: 'orange',
-  metric: 'purple',
-  document: 'cyan',
-  role: 'geekblue',
-  rule_concept: 'red',
-}
-
 export default function OntologyStudio() {
   const { t } = useT()
+  const { token } = theme.useToken()
   const [error, setError] = useState<string | null>(null)
   const [issues, setIssues] = useState<ValidationIssue[] | null>(null)
   const [ontologies, setOntologies] = useState<OntologyInfo[]>([])
@@ -154,6 +151,25 @@ export default function OntologyStudio() {
   const currentVersion = versions.find((v) => v.id === versionId)
   const isDraft = currentVersion?.status === 'draft'
   const publishedVersions = versions.filter((v) => v.status !== 'draft')
+
+  /** 校验 / Diff 结果的 token 语义标签 */
+  const sevTag = (kind: 'ok' | 'error' | 'warn', text: string) => {
+    const color =
+      kind === 'ok' ? token.colorSuccess : kind === 'error' ? token.colorError : token.colorWarning
+    const bg =
+      kind === 'ok' ? token.colorSuccessBg : kind === 'error' ? token.colorErrorBg : token.colorWarningBg
+    return (
+      <Tag style={{ color, borderColor: color, background: bg }} icon={kind === 'ok' ? <CheckCircleOutlined /> : <WarningOutlined />}>
+        {text}
+      </Tag>
+    )
+  }
+
+  const statusTag = (s: string) => {
+    if (s === 'draft') return sevTag('warn', s)
+    if (s === 'published') return sevTag('ok', s)
+    return <Tag>{s}</Tag>
+  }
 
   const createOntology = () =>
     wrap(async () => {
@@ -271,10 +287,10 @@ export default function OntologyStudio() {
     const build = (c: ConceptDetail): Record<string, unknown> => ({
       title: (
         <Space size={6}>
-          <Tag color={KIND_COLOR[c.kind] ?? 'default'}>{c.kind}</Tag>
+          <EntityTag type={c.kind} />
           <Typography.Text strong>{c.name}</Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.slug}</Typography.Text>
-          {c.attributes.length > 0 && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.attributes.length} {t('ont.col.attributes')}性</Typography.Text>}
+          {c.attributes.length > 0 && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.attributes.length} {t('ont.col.attributes')}</Typography.Text>}
           {isDraft && (
             <Popconfirm title={t('ont.deleteConceptConfirm')} onConfirm={() => deleteConcept(c.id)}>
               <Button size="small" type="link" danger icon={<DeleteOutlined />} />
@@ -328,44 +344,15 @@ export default function OntologyStudio() {
           {t('ont.current')}：{currentVersion ? `${currentVersion.version_label} (${currentVersion.status})` : '—'}
         </Typography.Text>
       </Space>
-      {issues && (
-        <Alert
-          type={issues.length === 0 ? 'success' : 'error'}
-          showIcon
-          message={issues.length === 0 ? t('ont.validateOk') : t('ont.validateFail', { n: issues.length })}
-          description={
-            issues.length > 0 && (
-              <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                {issues.slice(0, 10).map((i, idx) => (
-                  <li key={idx}>
-                    <Typography.Text code>{i.path}</Typography.Text> {i.message}
-                  </li>
-                ))}
-              </ul>
-            )
-          }
-          closable
-          onClose={() => setIssues(null)}
-        />
-      )}
-      {diff && (
-        <Card size="small" title={t('ont.diffTitle')}>
-          {Object.entries(diff.added).map(([k, v]) =>
-            v.length ? (
-              <div key={`a${k}`}>
-                <Tag color="green">{t('ont.added')} {k}</Tag> {v.join(', ')}
-              </div>
-            ) : null,
-          )}
-          {Object.entries(diff.removed).map(([k, v]) =>
-            v.length ? (
-              <div key={`r${k}`}>
-                <Tag color="red">{t('ont.removed')} {k}</Tag> {v.join(', ')}
-              </div>
-            ) : null,
-          )}
-        </Card>
-      )}
+      <Descriptions
+        size="small"
+        column={3}
+        items={[
+          { key: 'p', label: t('ont.published'), children: current?.published_label ?? t('dbg.no') },
+          { key: 'd', label: t('ont.draft'), children: current?.draft_label ?? t('dbg.no') },
+          { key: 'dom', label: t('ont.domain'), children: current?.domain ?? '—' },
+        ]}
+      />
       <Table
         rowKey="id"
         size="small"
@@ -378,12 +365,12 @@ export default function OntologyStudio() {
             title: t('kh.col.status'),
             dataIndex: 'status',
             width: 110,
-            render: (s: string) => <Tag color={s === 'draft' ? 'blue' : s === 'published' ? 'green' : 'default'}>{s}</Tag>,
+            render: (s: string) => statusTag(s),
           },
           {
             title: t('ont.col.elements'),
             render: (_: unknown, v: OntologyVersion) =>
-              v.counts ? `概念 ${v.counts.concepts} · 关系 ${v.counts.relations} · 规则 ${v.counts.rules} · 能力 ${v.counts.capabilities}` : '—',
+              v.counts ? `${t('ont.tab.concepts')} ${v.counts.concepts} · ${t('ont.tab.relations')} ${v.counts.relations} · ${t('ont.tab.rules')} ${v.counts.rules} · ${t('ont.tab.capabilities')} ${v.counts.capabilities}` : '—',
           },
         ]}
       />
@@ -410,11 +397,13 @@ export default function OntologyStudio() {
       ) : (
         <Alert type="info" showIcon message={t('ont.readonly')} />
       )}
-      {conceptTreeData.length ? (
-        <Tree treeData={conceptTreeData} blockNode defaultExpandAll selectable={false} showLine />
-      ) : (
-        <Empty description={t('ont.noConcepts')} />
-      )}
+      <Card size="small" styles={{ body: { padding: '8px 12px' } }}>
+        {conceptTreeData.length ? (
+          <Tree treeData={conceptTreeData} blockNode defaultExpandAll selectable={false} showLine />
+        ) : (
+          <Empty description={t('ont.noConcepts')} />
+        )}
+      </Card>
     </Space>
   )
 
@@ -454,7 +443,8 @@ export default function OntologyStudio() {
             title: t('kh.col.type'),
             dataIndex: 'kind',
             width: 150,
-            render: (k: string) => <Tag color={k === 'causal_hypothesis' ? 'orange' : 'blue'}>{k}</Tag>,
+            render: (k: string) =>
+              k === 'causal_hypothesis' ? sevTag('warn', k) : sevTag('ok', k),
           },
           {
             title: 'domain → range',
@@ -513,12 +503,10 @@ export default function OntologyStudio() {
             title: t('ont.col.then'),
             dataIndex: 'then',
             width: 220,
-            render: (t: Record<string, unknown>) =>
-              Object.entries(t).map(([k, v]) => (
-                <Tag key={k} color={k === 'level' ? 'red' : 'blue'}>
-                  {k}={String(v)}
-                </Tag>
-              )),
+            render: (th: Record<string, unknown>) =>
+              Object.entries(th).map(([k, v]) =>
+                k === 'level' ? sevTag('error', `${k}=${String(v)}`) : <Tag key={k}>{k}={String(v)}</Tag>,
+              ),
           },
         ]}
         locale={{ emptyText: <Empty description={t('ont.noRules')} /> }}
@@ -540,7 +528,7 @@ export default function OntologyStudio() {
           dataIndex: 'steps',
           render: (steps: CapabilityDetail['steps']) =>
             steps.map((s, i) => (
-              <Tag key={`${s.id}${i}`} color={s.uses.startsWith('llm.') ? 'orange' : s.uses.startsWith('builtin.') ? 'blue' : 'green'}>
+              <Tag key={`${s.id}${i}`} style={s.uses.startsWith('llm.') ? { color: token.colorWarning, borderColor: token.colorWarning, background: token.colorWarningBg } : undefined}>
                 {s.id}→{s.uses}
               </Tag>
             )),
@@ -548,6 +536,78 @@ export default function OntologyStudio() {
       ]}
       locale={{ emptyText: <Empty description="No capabilities yet (reused by Agents in phase 4)" /> }}
     />
+  )
+
+  const validateTab = (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      <Space wrap>
+        <Button icon={<SafetyCertificateOutlined />} type="primary" onClick={validate} loading={busy}>
+          {t('ont.validate')}
+        </Button>
+        <Button type="primary" disabled={!isDraft} onClick={publish} loading={busy}>
+          {t('ont.publish')}
+        </Button>
+        <Typography.Text type="secondary">{t('ont.validateDesc')}</Typography.Text>
+      </Space>
+      {issues && (
+        <Card
+          size="small"
+          title={
+            issues.length === 0 ? (
+              <Space size={6}>{sevTag('ok', t('ont.validateOk'))}</Space>
+            ) : (
+              <Space size={6}>{sevTag('error', t('ont.validateFail', { n: issues.length }))}</Space>
+            )
+          }
+          extra={
+            <Button size="small" type="text" icon={<CloseOutlined />} onClick={() => setIssues(null)} />
+          }
+        >
+          {issues.length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {issues.slice(0, 10).map((i, idx) => (
+                <li key={idx}>
+                  <Typography.Text code>{i.path}</Typography.Text> {i.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+    </Space>
+  )
+
+  const diffTab = (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      <Space wrap>
+        <Button icon={<DiffOutlined />} onClick={doDiff} disabled={publishedVersions.length === 0} loading={busy}>
+          {t('ont.diff')}
+        </Button>
+        <Typography.Text type="secondary">{t('ont.diffDesc')}</Typography.Text>
+      </Space>
+      <Card size="small" title={t('ont.diffTitle')}>
+        {diff ? (
+          <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+            {Object.entries(diff.added).map(([k, v]) =>
+              v.length ? (
+                <div key={`a${k}`}>
+                  {sevTag('ok', `${t('ont.added')} ${k}`)} {v.join(', ')}
+                </div>
+              ) : null,
+            )}
+            {Object.entries(diff.removed).map(([k, v]) =>
+              v.length ? (
+                <div key={`r${k}`}>
+                  {sevTag('error', `${t('ont.removed')} ${k}`)} {v.join(', ')}
+                </div>
+              ) : null,
+            )}
+          </Space>
+        ) : (
+          <Typography.Text type="secondary">{t('ont.diffEmpty')}</Typography.Text>
+        )}
+      </Card>
+    </Space>
   )
 
   const evidenceTab = (
@@ -654,9 +714,34 @@ export default function OntologyStudio() {
 
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        Ontology Studio
-      </Typography.Title>
+      <PageHeader
+        title="Ontology Studio"
+        description={t('ont.desc')}
+        extra={
+          ontologies.length > 0 && (
+            <>
+              <Select
+                style={{ width: 180 }}
+                size="small"
+                value={ontId}
+                onChange={setOntId}
+                options={ontologies.map((o) => ({ value: o.id, label: o.name }))}
+              />
+              <Select
+                style={{ width: 150 }}
+                size="small"
+                value={versionId}
+                onChange={setVersionId}
+                placeholder={t('ont.col.version')}
+                options={versions.map((v) => ({ value: v.id, label: `${v.version_label} (${v.status})` }))}
+              />
+              <Button size="small" icon={<ApartmentOutlined />} onClick={() => setCreateOpen(true)}>
+                {t('ont.newOntology')}
+              </Button>
+            </>
+          )
+        }
+      />
       {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
       {ontologies.length === 0 ? (
         <Card>
@@ -667,41 +752,20 @@ export default function OntologyStudio() {
           </Empty>
         </Card>
       ) : (
-        <>
-          <Card
-            title={t('ont.ontAndVersions')}
-            extra={
-              <Space>
-                <Select style={{ width: 200 }} value={ontId} onChange={setOntId} options={ontologies.map((o) => ({ value: o.id, label: o.name }))} />
-                <Button icon={<ApartmentOutlined />} onClick={() => setCreateOpen(true)}>
-                  {t('ont.newOntology')}
-                </Button>
-              </Space>
-            }
-          >
-            <Descriptions
-              size="small"
-              column={3}
-              items={[
-                { key: 'p', label: t('ont.published'), children: current?.published_label ?? t('dbg.no') },
-                { key: 'd', label: t('ont.draft'), children: current?.draft_label ?? t('dbg.no') },
-                { key: 'dom', label: t('ont.domain'), children: current?.domain ?? '—' },
-              ]}
-            />
-          </Card>
-          <Tabs
-            items={[
-              { key: 'versions', label: t('ont.tab.versions'), children: versionsTab },
-              { key: 'concepts', label: t('ont.tab.concepts'), children: conceptsTab },
-              { key: 'relations', label: t('ont.tab.relations'), children: relationsTab },
-              { key: 'rules', label: t('ont.tab.rules'), children: rulesTab },
-              { key: 'capabilities', label: t('ont.tab.capabilities'), children: capabilitiesTab },
-              { key: 'extract', label: t('ont.tab.extract'), children: extractTab },
-              { key: 'instances', label: t('ont.tab.instances'), children: instancesTab },
-              { key: 'evidence', label: t('ont.tab.evidence'), children: evidenceTab },
-            ]}
-          />
-        </>
+        <Tabs
+          items={[
+            { key: 'versions', label: t('ont.tab.versions'), children: versionsTab },
+            { key: 'concepts', label: t('ont.tab.concepts'), children: conceptsTab },
+            { key: 'relations', label: t('ont.tab.relations'), children: relationsTab },
+            { key: 'rules', label: t('ont.tab.rules'), children: rulesTab },
+            { key: 'capabilities', label: t('ont.tab.capabilities'), children: capabilitiesTab },
+            { key: 'validate', label: t('ont.tab.validate'), children: validateTab },
+            { key: 'diff', label: t('ont.tab.diff'), children: diffTab },
+            { key: 'extract', label: t('ont.tab.extract'), children: extractTab },
+            { key: 'instances', label: t('ont.tab.instances'), children: instancesTab },
+            { key: 'evidence', label: t('ont.tab.evidence'), children: evidenceTab },
+          ]}
+        />
       )}
 
       <Modal title={t('ont.createOntology')} open={createOpen} onCancel={() => setCreateOpen(false)} onOk={createOntology} confirmLoading={busy}>

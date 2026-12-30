@@ -12,9 +12,13 @@
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
     "antd": "^6.7.4",
+    "graphology": "^0.26.0",
+    "graphology-layout": "^0.6.1",
+    "graphology-layout-forceatlas2": "^0.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",
+    "sigma": "^4.1.4",
     "zustand": "^5.1.1"
   },
   "devDependencies": {
